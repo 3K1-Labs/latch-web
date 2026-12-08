@@ -224,6 +224,14 @@ describe("PqDemoAdapter", () => {
     expect(requests[1].body).toEqual(requests[0].body);
   });
 
+  test("a rate-limited deploy says so (not that the server couldn't be reached) and keeps the key", async () => {
+    const { pq, keys } = adapter({ "POST /api/demo/pq/account": () => json(429, { code: "rate_limited", message: "x" }) });
+    const error = await pq.createAccount().catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "account_deploy_failed" });
+    expect((error as Error).message).toContain("Too many requests from here");
+    expect((await keys.load())?.address).toBeNull();
+  });
+
   test("never replaces the key of a deployed account", async () => {
     const keys = memoryPqKeyStore({ seed: new Uint8Array(SEED), keyDataHex: KEY.keyDataHex, address: ACCOUNT });
     const { pq, requests } = adapter({}, keys);

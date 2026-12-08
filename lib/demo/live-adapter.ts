@@ -435,6 +435,10 @@ export class LiveDemoAdapter implements DemoAdapter {
     if (error instanceof ApiError && error.code === "network_unavailable") {
       return new DemoError("network_unavailable", `Stellar testnet couldn’t be reached. ${nothing}`);
     }
+    // The demo's own limit (rate_limited) or the platform's WAF rule: the server answered, it said "not now".
+    if (error instanceof ApiError && error.status === 429) {
+      return new DemoError("network_unavailable", `Too many requests from here. Wait a few minutes and try again. ${nothing}`);
+    }
     return new DemoError("network_unavailable", `The demo’s server couldn’t be reached. ${nothing}`);
   }
 
