@@ -7,6 +7,7 @@ import {
   looksLikeStellarAddress,
   parseXlmAmount,
   shortAddress,
+  type DemoSignerScheme,
   type SendStep,
 } from "@/lib/demo";
 import { Chapter, Disclosure, type ChapterVariant } from "./chapter";
@@ -21,6 +22,8 @@ export interface SendOutcome {
 
 interface TryChapterProps {
   variant: ChapterVariant;
+  /** What approves actions: the passkey, or the post-quantum (ML-DSA-65) key in this browser. */
+  signer: DemoSignerScheme;
   /** The visitor's account address, or null before create/sign in. */
   accountAddress: string | null;
   balanceStroops: bigint | null;
@@ -76,6 +79,9 @@ export function TryChapter(props: TryChapterProps) {
   const left = DEMO_SPENDING_LIMIT_STROOPS > usedStroops ? DEMO_SPENDING_LIMIT_STROOPS - usedStroops : BigInt(0);
   const overLimit = amountStroops !== null && amountStroops > left;
   const { getBalance } = props;
+  const pq = props.signer === "mldsa";
+  const keyName = pq ? "post-quantum key" : "passkey";
+  const KeyIcon = pq ? ShieldIcon : PasskeyIcon;
 
   // The recipient's balance, shown under the address (the Latch demo account by default).
   useEffect(() => {
@@ -131,7 +137,7 @@ export function TryChapter(props: TryChapterProps) {
     setBusy("send");
     setTxError("");
     setStepsDone([]);
-    onAnnounce("Approve with your passkey.");
+    onAnnounce(pq ? "Signing with your post-quantum key." : "Approve with your passkey.");
     try {
       const status = await props.onSend(recipient, amountStroops, (step) => setStepsDone((steps) => (steps.includes(step) ? steps : [...steps, step])));
       setReview(false);
@@ -160,7 +166,9 @@ export function TryChapter(props: TryChapterProps) {
     if (busy) return;
     setBusy("setup");
     setTxError("");
-    onAnnounce("Approve the spending limit with your passkey. Nothing changes until you do.");
+    onAnnounce(
+      pq ? "Signing the spending limit with your post-quantum key." : "Approve the spending limit with your passkey. Nothing changes until you do.",
+    );
     try {
       await props.onInstallLimit();
       setNeedsSetup(false);
@@ -205,12 +213,12 @@ export function TryChapter(props: TryChapterProps) {
           {busy === "setup" ? (
             <>
               <Spinner light />
-              Waiting for your passkey…
+              {pq ? "Signing with your post-quantum key…" : "Waiting for your passkey…"}
             </>
           ) : (
             <>
-              <PasskeyIcon size={20} />
-              Approve spending limit with passkey
+              <KeyIcon size={20} />
+              Approve spending limit with {keyName}
             </>
           )}
         </button>
@@ -258,11 +266,15 @@ export function TryChapter(props: TryChapterProps) {
             <span>Your account will say no, even after you approve.</span>
           </p>
         ) : null}
-        <p className={styles.cardHint}>Your passkey approves this action. Latch’s existing bundler pays the network fee.</p>
+        <p className={styles.cardHint}>
+          {pq
+            ? "Your post-quantum key (ML-DSA-65) approves this action. Latch’s bundler pays the network fee with its own classical key, which can’t move your funds."
+            : "Your passkey approves this action. Latch’s existing bundler pays the network fee."}
+        </p>
         <div className={styles.cardActionsInline}>
           <button className={styles.primaryButton} onClick={confirm} type="button">
-            <PasskeyIcon size={18} />
-            Confirm & approve with passkey
+            <KeyIcon size={18} />
+            Confirm & approve with {keyName}
           </button>
           <button className={styles.secondaryAction} onClick={resetReview} type="button">
             Edit / cancel
@@ -283,7 +295,7 @@ export function TryChapter(props: TryChapterProps) {
       accent="Your first move"
       aside={
         <Disclosure summary="About the spending limit">
-          The first send needs a separate passkey approval to add an XLM rule to your account: the native XLM contract
+          The first send needs a separate {keyName} approval to add an XLM rule to your account: the native XLM contract
           can be called with your signer, up to 100 XLM in any 24 hours. Your account enforces the limit on Stellar. You
           still authorize each payment separately.
         </Disclosure>
@@ -291,7 +303,7 @@ export function TryChapter(props: TryChapterProps) {
       body={
         <>
           <p className={styles.lede}>
-            Send a little test XLM to another account. You’ll review the details and approve with your passkey before
+            Send a little test XLM to another account. You’ll review the details and approve with your {keyName} before
             anything moves.
           </p>
           <p className={styles.lede}>

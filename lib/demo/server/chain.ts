@@ -35,6 +35,21 @@ import {
   webAuthnAuthPayload,
 } from "./soroban-tx";
 
+/**
+ * Which kind of signer an account has. "passkey": a WebAuthn (P-256) passkey,
+ * deployed by the playground factory. "mldsa": an ML-DSA-65 key held in the
+ * browser, deployed by the demo factory; key data is sha256(public key).
+ */
+export type SignerScheme = "passkey" | "mldsa";
+
+function factoryFor(config: DemoServerConfig, scheme: SignerScheme): string {
+  return scheme === "mldsa" ? config.pqFactoryAddress : config.factoryAddress;
+}
+
+export function verifierFor(config: DemoServerConfig, scheme: SignerScheme): string {
+  return scheme === "mldsa" ? config.mldsaVerifierAddress : config.webauthnVerifierAddress;
+}
+
 /** A read from the network failed: "unknown", never "empty" or "no rule". */
 export class ChainReadError extends Error {}
 
@@ -95,21 +110,32 @@ export function webauthnSalt(keyDataHex: string): Buffer {
   return createHash("sha256").update(`${keyDataHex}webauthn-v1`).digest();
 }
 
-/** AccountInitParams with one WebAuthn signer (latch-playground buildWebauthnAccountInitParams). */
-export function accountInitParams(keyDataHex: string): xdr.ScVal {
+/** The same scheme for post-quantum accounts: sha256(keyDataHex + "mldsa-v1"). */
+export function mldsaSalt(keyDataHex: string): Buffer {
+  return createHash("sha256").update(`${keyDataHex}mldsa-v1`).digest();
+}
+
+/**
+ * AccountInitParams with one external signer (latch-playground
+ * buildWebauthnAccountInitParams): WebAuthn for passkeys, MlDsa65 for
+ * post-quantum accounts (demo factory).
+ */
+export function accountInitParams(keyDataHex: string, scheme: SignerScheme = "passkey"): xdr.ScVal {
+  const kind = scheme === "mldsa" ? "MlDsa65" : "WebAuthn";
+  const salt = scheme === "mldsa" ? mldsaSalt(keyDataHex) : webauthnSalt(keyDataHex);
   const signer = xdr.ScVal.scvMap([
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("key_data"), val: xdr.ScVal.scvBytes(Buffer.from(keyDataHex, "hex")) }),
-    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("signer_kind"), val: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("WebAuthn")]) }),
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("signer_kind"), val: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(kind)]) }),
   ]);
   return xdr.ScVal.scvMap([
-    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("account_salt"), val: xdr.ScVal.scvBytes(webauthnSalt(keyDataHex)) }),
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("account_salt"), val: xdr.ScVal.scvBytes(salt) }),
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("signers"), val: xdr.ScVal.scvVec([xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("External"), signer])]) }),
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("threshold"), val: xdr.ScVal.scvVoid() }),
   ]);
 }
 
-export async function predictAccountAddress(config: DemoServerConfig, keyDataHex: string): Promise<string> {
-  const { retval } = await read(config, call(config.factoryAddress, "get_account_address", accountInitParams(keyDataHex)));
+export async function predictAccountAddress(config: DemoServerConfig, keyDataHex: string, scheme: SignerScheme = "passkey"): Promise<string> {
+  const { retval } = await read(config, call(factoryFor(config, scheme), "get_account_address", accountInitParams(keyDataHex, scheme)));
   return scValToNative(retval) as string;
 }
 
@@ -129,15 +155,15 @@ export async function isDeployed(config: DemoServerConfig, contract: string): Pr
   }
 }
 
-/** Deploy the passkey's smart account through the factory, paid by the bundler. Idempotent. */
-export async function deployAccount(config: DemoServerConfig, keyDataHex: string): Promise<string> {
-  const predicted = await predictAccountAddress(config, keyDataHex);
+/** Deploy the signer's smart account through its factory, paid by the bundler. Idempotent. */
+export async function deployAccount(config: DemoServerConfig, keyDataHex: string, scheme: SignerScheme = "passkey"): Promise<string> {
+  const predicted = await predictAccountAddress(config, keyDataHex, scheme);
   if (await isDeployed(config, predicted)) return predicted;
 
   const rpcServer = server(config);
   const payer = bundler(config);
   const tx = new TransactionBuilder(await rpcServer.getAccount(payer.publicKey()), { fee: FEE, networkPassphrase: config.networkPassphrase })
-    .addOperation(new Contract(config.factoryAddress).call("create_account", accountInitParams(keyDataHex)))
+    .addOperation(new Contract(factoryFor(config, scheme)).call("create_account", accountInitParams(keyDataHex, scheme)))
     .setTimeout(300)
     .build();
   const sim = await rpcServer.simulateTransaction(tx);
@@ -184,18 +210,18 @@ export async function readRules(config: DemoServerConfig, account: string): Prom
   return rules;
 }
 
-function hasSigner(rule: DemoRule, config: DemoServerConfig, keyDataHex: string) {
-  return rule.signers.some((s) => s.verifier === config.webauthnVerifierAddress && s.keyDataHex === keyDataHex.toLowerCase());
+function hasSigner(rule: DemoRule, config: DemoServerConfig, keyDataHex: string, scheme: SignerScheme) {
+  return rule.signers.some((s) => s.verifier === verifierFor(config, scheme) && s.keyDataHex === keyDataHex.toLowerCase());
 }
 
-/** The XLM rule this passkey signs for, if the account has one. */
-export function xlmRuleFor(rules: DemoRule[], config: DemoServerConfig, keyDataHex: string): DemoRule | null {
-  return rules.find((r) => r.contract === NATIVE_XLM_CONTRACT && hasSigner(r, config, keyDataHex)) ?? null;
+/** The XLM rule this signer signs for, if the account has one. */
+export function xlmRuleFor(rules: DemoRule[], config: DemoServerConfig, keyDataHex: string, scheme: SignerScheme = "passkey"): DemoRule | null {
+  return rules.find((r) => r.contract === NATIVE_XLM_CONTRACT && hasSigner(r, config, keyDataHex, scheme)) ?? null;
 }
 
-/** The Default rule this passkey signs for (the one the factory creates). */
-export function defaultRuleFor(rules: DemoRule[], config: DemoServerConfig, keyDataHex: string): DemoRule | null {
-  return rules.find((r) => r.contract === null && hasSigner(r, config, keyDataHex)) ?? null;
+/** The Default rule this signer signs for (the one the factory creates). */
+export function defaultRuleFor(rules: DemoRule[], config: DemoServerConfig, keyDataHex: string, scheme: SignerScheme = "passkey"): DemoRule | null {
+  return rules.find((r) => r.contract === null && hasSigner(r, config, keyDataHex, scheme)) ?? null;
 }
 
 export async function readBalance(config: DemoServerConfig, address: string): Promise<bigint> {
@@ -212,11 +238,16 @@ export interface AccountState {
 }
 
 /** Balance, spending limit and usage. Throws ChainReadError if any part can't be read. */
-export async function readAccountState(config: DemoServerConfig, account: string, keyDataHex: string | null): Promise<AccountState> {
+export async function readAccountState(
+  config: DemoServerConfig,
+  account: string,
+  keyDataHex: string | null,
+  scheme: SignerScheme = "passkey",
+): Promise<AccountState> {
   if (!(await isDeployed(config, account))) return { deployed: false, balanceStroops: BigInt(0), rule: null, usedStroops: BigInt(0) };
   const balanceStroops = await readBalance(config, account);
   if (!keyDataHex) return { deployed: true, balanceStroops, rule: null, usedStroops: BigInt(0) };
-  const xlmRule = xlmRuleFor(await readRules(config, account), config, keyDataHex);
+  const xlmRule = xlmRuleFor(await readRules(config, account), config, keyDataHex, scheme);
   if (!xlmRule || !xlmRule.policies.includes(config.policyAddress)) return { deployed: true, balanceStroops, rule: null, usedStroops: BigInt(0) };
   const { retval, latestLedger } = await read(config, spendingDataHostFunction(account, xlmRule.id));
   const data = parseSpendingData(retval.toXDR("base64"), latestLedger);
@@ -295,8 +326,15 @@ async function prepare(config: DemoServerConfig, account: string, func: xdr.Host
 export class RuleMissingError extends Error {}
 
 /** XLM transfer from the smart account, approved under its XLM (spending-limit) rule. */
-export async function prepareSend(config: DemoServerConfig, account: string, keyDataHex: string, to: string, amountStroops: bigint): Promise<PreparedTx> {
-  const rule = xlmRuleFor(await readRules(config, account), config, keyDataHex);
+export async function prepareSend(
+  config: DemoServerConfig,
+  account: string,
+  keyDataHex: string,
+  to: string,
+  amountStroops: bigint,
+  scheme: SignerScheme = "passkey",
+): Promise<PreparedTx> {
+  const rule = xlmRuleFor(await readRules(config, account), config, keyDataHex, scheme);
   if (!rule || !rule.policies.includes(config.policyAddress)) throw new RuleMissingError("Set the spending limit first");
   const transfer = call(NATIVE_XLM_CONTRACT, "transfer", new Address(account).toScVal(), new Address(to).toScVal(), nativeToScVal(amountStroops, { type: "i128" }));
   return prepare(config, account, transfer, rule.id);
@@ -307,14 +345,19 @@ export async function prepareSend(config: DemoServerConfig, account: string, key
  * ledgers), approved under the account's Default rule. Null when it is
  * already installed.
  */
-export async function prepareInstallLimit(config: DemoServerConfig, account: string, keyDataHex: string): Promise<PreparedTx | null> {
+export async function prepareInstallLimit(
+  config: DemoServerConfig,
+  account: string,
+  keyDataHex: string,
+  scheme: SignerScheme = "passkey",
+): Promise<PreparedTx | null> {
   const rules = await readRules(config, account);
-  const signing = defaultRuleFor(rules, config, keyDataHex);
-  if (!signing) throw new RuleMissingError("This passkey isn't a signer on the account");
-  const xlm = xlmRuleFor(rules, config, keyDataHex);
+  const signing = defaultRuleFor(rules, config, keyDataHex, scheme);
+  if (!signing) throw new RuleMissingError("This key isn't a signer on the account");
+  const xlm = xlmRuleFor(rules, config, keyDataHex, scheme);
   if (xlm?.policies.includes(config.policyAddress)) return null;
   const keyData = Buffer.from(keyDataHex, "hex");
-  const func = xlm ? addSpendingPolicyHostFunction(account, xlm.id) : addLimitedXlmRuleHostFunction(account, config.webauthnVerifierAddress, keyData);
+  const func = xlm ? addSpendingPolicyHostFunction(account, xlm.id) : addLimitedXlmRuleHostFunction(account, verifierFor(config, scheme), keyData);
   return prepare(config, account, func, signing.id);
 }
 
@@ -337,17 +380,24 @@ async function sendAndWait(config: DemoServerConfig, signed: ReturnType<Transact
 }
 
 /**
- * Attach the passkey signature (latch-playground submit-webauthn's AuthPayload),
- * check it in enforce mode, then submit with the bundler paying. A rule that
- * refuses (e.g. 3221, over the spending limit) throws ChainRejectedError and
- * nothing is submitted.
+ * Attach the signer's signature (latch-playground submit-webauthn's AuthPayload:
+ * External(verifier, key data) -> sig data; WebAuthnSigData for passkeys,
+ * MlDsaSigData for ML-DSA), check it in enforce mode, then submit with the
+ * bundler paying. A rule that refuses (e.g. 3221, over the spending limit)
+ * throws ChainRejectedError and nothing is submitted.
  */
-export async function submitSigned(config: DemoServerConfig, prepared: PreparedTx, keyDataHex: string, sigData: Uint8Array): Promise<SubmitStatus> {
+export async function submitSigned(
+  config: DemoServerConfig,
+  prepared: PreparedTx,
+  keyDataHex: string,
+  sigData: Uint8Array,
+  scheme: SignerScheme = "passkey",
+): Promise<SubmitStatus> {
   const entries = prepared.authEntriesXdr.map((e) => xdr.SorobanAuthorizationEntry.fromXDR(e, "base64"));
   entries[prepared.smartAccountIndex]
     .credentials()
     .address()
-    .signature(webAuthnAuthPayload(config.webauthnVerifierAddress, Buffer.from(keyDataHex, "hex"), sigData, prepared.contextRuleIds));
+    .signature(webAuthnAuthPayload(verifierFor(config, scheme), Buffer.from(keyDataHex, "hex"), sigData, prepared.contextRuleIds));
 
   const rpcServer = server(config);
   const payer = bundler(config);

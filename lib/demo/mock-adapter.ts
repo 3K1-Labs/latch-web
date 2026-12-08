@@ -24,6 +24,8 @@ import type { DemoStep } from "./progress";
 
 /** localStorage key for the mock's fake chain (stands in for latch-api + the ledger). */
 export const MOCK_STATE_KEY = "latch-demo-mock-state-v1";
+/** The simulated post-quantum account keeps its own state, so it never mixes with the simulated passkey account. */
+export const MOCK_PQ_STATE_KEY = "latch-demo-mock-pq-state-v1";
 
 const ZERO = BigInt(0);
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -73,9 +75,9 @@ function mockTxHash(): string {
   return randomString("0123456789abcdef", 64);
 }
 
-function readChain(): MockChain | null {
+function readChain(stateKey: string): MockChain | null {
   try {
-    const raw = window.localStorage.getItem(MOCK_STATE_KEY);
+    const raw = window.localStorage.getItem(stateKey);
     if (!raw) return null;
     const v = JSON.parse(raw) as {
       address?: unknown;
@@ -101,14 +103,14 @@ function readChain(): MockChain | null {
   }
 }
 
-function writeChain(chain: MockChain | null) {
+function writeChain(stateKey: string, chain: MockChain | null) {
   try {
     if (!chain) {
-      window.localStorage.removeItem(MOCK_STATE_KEY);
+      window.localStorage.removeItem(stateKey);
       return;
     }
     window.localStorage.setItem(
-      MOCK_STATE_KEY,
+      stateKey,
       JSON.stringify({
         address: chain.account.address,
         credentialId: chain.account.credentialId,
@@ -139,7 +141,10 @@ export class MockDemoAdapter implements DemoAdapter {
   /** XLM this visit sent to other addresses, so the recipient's balance moves. */
   private readonly received = new Map<string, bigint>();
 
-  constructor(timings: MockTimings = { scale: 1 }) {
+  constructor(
+    timings: MockTimings = { scale: 1 },
+    private readonly stateKey: string = MOCK_STATE_KEY,
+  ) {
     this.scale = timings.scale;
   }
 
@@ -287,12 +292,12 @@ export class MockDemoAdapter implements DemoAdapter {
   }
 
   private load(): MockChain | null {
-    return readChain() ?? this.memory;
+    return readChain(this.stateKey) ?? this.memory;
   }
 
   private save(chain: MockChain | null) {
     this.memory = chain;
-    writeChain(chain);
+    writeChain(this.stateKey, chain);
   }
 
   private chainFor(account: DemoAccount): MockChain {

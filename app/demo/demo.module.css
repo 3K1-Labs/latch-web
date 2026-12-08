@@ -1578,6 +1578,35 @@ textarea.pasteInput { height: auto; padding: 12px 16px; resize: vertical; }
   font-weight: 700;
 }
 
+/* Post-quantum account option (01 Create) */
+.pqOption {
+  display: flex;
+  flex-basis: 100%;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pqOption .secondaryAction { align-self: flex-start; }
+
+.pqOptionText {
+  max-width: 46ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.pqBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 /* The account card under the hero actions on phones (the right-hand column is hidden there). */
 .heroAccountMobile { margin-top: 20px; }
 .heroAccountMobile .card { max-width: none; }

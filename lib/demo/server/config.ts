@@ -17,6 +17,13 @@ export interface DemoServerConfig {
   networkPassphrase: string;
   factoryAddress: string;
   webauthnVerifierAddress: string;
+  /**
+   * Post-quantum accounts: the demo account factory (latch-contracts
+   * demo/demo-account-factory) with the ML-DSA-65 verifier
+   * (demo/mldsa-verifier) as its MlDsa65 signer's verifier.
+   */
+  pqFactoryAddress: string;
+  mldsaVerifierAddress: string;
   policyAddress: string;
   /** Testnet secret key of the account that pays every fee (latch-playground's BUNDLER_SECRET). */
   bundlerSecret: string;
@@ -38,6 +45,8 @@ export function readDemoServerConfig(env: Env = process.env): DemoServerConfig {
     networkPassphrase: Networks.TESTNET,
     factoryAddress: env.DEMO_FACTORY_ADDRESS || "CABA6ERCFZRZXZV5EYQCFB5AQMHMAIEOB5TCN7JWHMK3HWUZJCJNUZRR",
     webauthnVerifierAddress: env.DEMO_WEBAUTHN_VERIFIER_ADDRESS || "CDBBGLSWWHWK52REY7GK5HWAQGAJJ4GP5O75LOM3F4INN6W4KT6DPBVY",
+    pqFactoryAddress: env.DEMO_PQ_FACTORY_ADDRESS || "CBJVHO4G6UNPS7B5PFNIOZQRCRQ425ULBJ2LV256AD6KQSB4NEDF7QHF",
+    mldsaVerifierAddress: env.DEMO_MLDSA_VERIFIER_ADDRESS || "CANULMIBYMDFUYPEIWRTZ3YCH5EAPJ6QL7CXWB4LNCFAGMDK33J7W4J5",
     policyAddress: SPENDING_LIMIT_POLICY_ADDRESS,
     bundlerSecret,
     rpId: env.DEMO_WEBAUTHN_RP_ID?.trim() || undefined,
@@ -52,13 +61,26 @@ export function readDemoServerConfig(env: Env = process.env): DemoServerConfig {
  * Refuses the wallet's RP ID so demo passkeys never sit next to wallet ones.
  */
 export function resolveRelyingParty(request: Request, config: Pick<DemoServerConfig, "rpId" | "origin">): { rpId: string; origin: string } {
-  const url = new URL(request.url);
-  const host = request.headers.get("x-forwarded-host")?.split(",")[0].trim() || request.headers.get("host") || url.host;
-  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0].trim() || url.protocol.replace(/:$/, "");
+  const host = requestHost(request);
   const rpId = config.rpId ?? host.split(":")[0];
-  const origin = config.origin ?? `${proto}://${host}`;
+  const origin = requestOrigin(request, config);
   if (rpId === WALLET_RP_ID) {
     throw new DemoConfigError(`The demo can't use ${WALLET_RP_ID} for passkeys; serve it from its own host (e.g. demo.uselatch.app).`);
   }
   return { rpId, origin };
+}
+
+function requestHost(request: Request): string {
+  return request.headers.get("x-forwarded-host")?.split(",")[0].trim() || request.headers.get("host") || new URL(request.url).host;
+}
+
+/**
+ * The page origin the demo's write routes accept: the configured origin, else
+ * the request's own. Post-quantum routes use this alone: with no passkeys
+ * involved, they don't need (or refuse) a relying party.
+ */
+export function requestOrigin(request: Request, config: Pick<DemoServerConfig, "origin">): string {
+  if (config.origin) return config.origin;
+  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0].trim() || new URL(request.url).protocol.replace(/:$/, "");
+  return `${proto}://${requestHost(request)}`;
 }

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { useState } from "react";
-import { DEMO_EXPLORER_CONTRACT_URL, shortAddress } from "@/lib/demo";
+import { DEMO_EXPLORER_CONTRACT_URL, shortAddress, type DemoSignerScheme } from "@/lib/demo";
 import { Chapter, type ChapterVariant } from "./chapter";
 import { ArrowRightIcon, PasskeyIcon, PeopleIcon, ShieldIcon } from "./icons";
 import { formatXlm, type ReceiptInfo } from "./parts";
@@ -16,13 +16,24 @@ import styles from "./demo.module.css";
 type Lesson = "passkey" | "approval" | "permissions";
 
 const LESSONS: readonly [Lesson, string][] = [
-  ["passkey", "Your passkey"],
+  ["passkey", "Your key"],
   ["approval", "More approvals"],
   ["permissions", "App permissions"],
 ];
 
-export function ControlChapter({ variant, onExplore }: { variant: ChapterVariant; onExplore: () => void }) {
+export function ControlChapter({
+  variant,
+  signer,
+  onExplore,
+}: {
+  variant: ChapterVariant;
+  /** What approves actions on the visitor's account. */
+  signer: DemoSignerScheme;
+  onExplore: () => void;
+}) {
   const [lesson, setLesson] = useState<Lesson>("passkey");
+  const pq = signer === "mldsa";
+  const keyName = pq ? "post-quantum key" : "passkey";
 
   return (
     <Chapter
@@ -30,7 +41,7 @@ export function ControlChapter({ variant, onExplore }: { variant: ChapterVariant
       body={
         <p className={styles.lede}>
           Having an account and approving an action are different things. Your address tells others where to send funds.
-          Your passkey helps prove that you approve an action.
+          Your {keyName} helps prove that you approve an action.
         </p>
       }
       id="control"
@@ -68,11 +79,12 @@ export function ControlChapter({ variant, onExplore }: { variant: ChapterVariant
         <div aria-live="polite" className={styles.lessonBox}>
           {lesson === "passkey" ? (
             <>
-              <PasskeyIcon size={30} />
-              <h4 className={styles.lessonTitle}>A key, kept by your device</h4>
+              {pq ? <ShieldIcon size={30} /> : <PasskeyIcon size={30} />}
+              <h4 className={styles.lessonTitle}>{pq ? "A post-quantum key, kept by this browser" : "A key, kept by your device"}</h4>
               <p className={styles.statusDetail}>
-                In this demo, your passkey signs an authorization that the Smart Account verifies on-chain. Signing in
-                restores access; sending requires a fresh approval.
+                {pq
+                  ? "In this demo, your ML-DSA-65 key signs an authorization that the Smart Account verifies on-chain with Stellar’s post-quantum signature check. The key exists only in this browser: there is no signing in elsewhere, and each send is a fresh signature."
+                  : "In this demo, your passkey signs an authorization that the Smart Account verifies on-chain. Signing in restores access; sending requires a fresh approval."}
               </p>
             </>
           ) : lesson === "approval" ? (
@@ -89,7 +101,7 @@ export function ControlChapter({ variant, onExplore }: { variant: ChapterVariant
               <ShieldIcon size={30} />
               <h4 className={styles.lessonTitle}>Rules define what is allowed</h4>
               <p className={styles.statusDetail}>
-                The send flow adds a rule for calling the XLM contract with your passkey signer, with a spending limit:
+                The send flow adds a rule for calling the XLM contract with your {keyName} signer, with a spending limit:
                 no more than 100 XLM in any 24 hours, even when you approve. This journey does not configure arbitrary
                 app policies.
               </p>

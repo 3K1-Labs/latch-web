@@ -16,7 +16,8 @@ export interface DemoProgress {
   /** False during SSR and hydration: render a neutral hero CTA until it flips. */
   hydrated: boolean;
   progress: SavedProgress | null;
-  save: (step: DemoStep, accountAddress: string | null) => void;
+  /** `scheme` "mldsa" marks a post-quantum account; omit it for a passkey account. */
+  save: (step: DemoStep, accountAddress: string | null, scheme?: "mldsa") => void;
   clear: () => void;
 }
 
@@ -28,8 +29,9 @@ export interface DemoProgress {
 export function useDemoProgress(): DemoProgress {
   const snapshot = useSyncExternalStore<Snapshot>(store.subscribe, store.read, getServerSnapshot);
 
-  const save = useCallback((step: DemoStep, accountAddress: string | null) => {
-    store.write({ step, accountAddress: step === 0 ? null : accountAddress, updatedAt: Date.now() });
+  const save = useCallback((step: DemoStep, accountAddress: string | null, scheme?: "mldsa") => {
+    const progress = { step, accountAddress: step === 0 ? null : accountAddress, updatedAt: Date.now() };
+    store.write(scheme && step > 0 ? { ...progress, scheme } : progress);
   }, []);
   const clear = useCallback(() => store.write(null), []);
 

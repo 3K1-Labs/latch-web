@@ -30,6 +30,13 @@ describe("parseProgress", () => {
     expect(parseProgress(raw)).toBeNull();
   });
 
+  test("keeps the post-quantum scheme; refuses an unknown one", () => {
+    const saved = { step: 2 as DemoStep, accountAddress: ADDRESS, updatedAt: 1, scheme: "mldsa" as const };
+    expect(parseProgress(serializeProgress(saved))).toEqual(saved);
+    expect(parseProgress(JSON.stringify({ ...saved, scheme: "rsa" }))).toBeNull();
+    expect(parseProgress(JSON.stringify({ step: 0, accountAddress: null, updatedAt: 1, scheme: "mldsa" }))?.scheme).toBeUndefined();
+  });
+
   test("drops a stray address at step 0", () => {
     expect(parseProgress(JSON.stringify({ step: 0, accountAddress: ADDRESS, updatedAt: 1 }))?.accountAddress).toBeNull();
   });

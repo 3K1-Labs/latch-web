@@ -56,9 +56,9 @@ export function Chapter({ id, label, variant, accent, title, body, aside, childr
 }
 
 /** The "?" disclosure used in chapter copy (latch's <details>). */
-export function Disclosure({ summary, children }: { summary: string; children: ReactNode }) {
+export function Disclosure({ summary, children, onOpen }: { summary: string; children: ReactNode; onOpen?: () => void }) {
   return (
-    <details className={styles.disclosure}>
+    <details className={styles.disclosure} onToggle={onOpen ? (event) => event.currentTarget.open && onOpen() : undefined}>
       <summary>
         <span className={styles.disclosureLabel}>
           <span aria-hidden="true" className={styles.disclosureMark}>

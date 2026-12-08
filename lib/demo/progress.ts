@@ -12,6 +12,8 @@ export interface SavedProgress {
   step: DemoStep;
   /** The smart account's C-address. Required once an account exists (step >= 1). */
   accountAddress: string | null;
+  /** "mldsa" for the post-quantum account; absent (older saves too) means a passkey account. */
+  scheme?: "mldsa";
   /** ms since epoch of the last write. */
   updatedAt: number;
 }
@@ -33,12 +35,14 @@ export function parseProgress(raw: string | null): SavedProgress | null {
     return null;
   }
   if (typeof value !== "object" || value === null) return null;
-  const { step, accountAddress, updatedAt } = value as Record<string, unknown>;
+  const { step, accountAddress, updatedAt, scheme } = value as Record<string, unknown>;
   if (!isDemoStep(step)) return null;
   if (accountAddress !== null && typeof accountAddress !== "string") return null;
   if (step >= 1 && !accountAddress) return null; // past create but no account: unusable
   if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt)) return null;
-  return { step, accountAddress: step === 0 ? null : accountAddress, updatedAt };
+  if (scheme !== undefined && scheme !== "mldsa") return null;
+  const parsed: SavedProgress = { step, accountAddress: step === 0 ? null : accountAddress, updatedAt };
+  return scheme === "mldsa" && step > 0 ? { ...parsed, scheme } : parsed;
 }
 
 export function serializeProgress(progress: SavedProgress): string {

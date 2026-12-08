@@ -8,6 +8,7 @@
  */
 import { Account, Address, Asset, Networks, Operation, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { DEMO_PERIOD_LEDGERS, DEMO_SPENDING_LIMIT_STROOPS, SPENDING_LIMIT_POLICY_ADDRESS } from "../constants";
+import { MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_BYTES } from "../constants";
 
 export const TESTNET_PASSPHRASE = Networks.TESTNET;
 
@@ -104,6 +105,24 @@ export function webAuthnAuthPayload(verifierAddress: string, keyData: Uint8Array
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("context_rule_ids"), val: xdr.ScVal.scvVec(contextRuleIds.map((id) => xdr.ScVal.scvU32(id))) }),
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("signers"), val: xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: signerKey, val: xdr.ScVal.scvBytes(Buffer.from(sigDataXdr)) })]) }),
   ]);
+}
+
+/** ML-DSA-65 sizes (FIPS 204). */
+export { MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_BYTES };
+
+/**
+ * sig_data for the ML-DSA verifier (latch-contracts demo/mldsa-verifier):
+ * XDR of MlDsaSigData { public_key: BytesN<1952>, signature: BytesN<3309> },
+ * a symbol-keyed map in sorted key order.
+ */
+export function encodeMlDsaSigData(publicKey: Uint8Array, signature: Uint8Array): Uint8Array {
+  if (publicKey.length !== MLDSA65_PUBLIC_KEY_BYTES || signature.length !== MLDSA65_SIGNATURE_BYTES) {
+    throw new Error("Not an ML-DSA-65 public key and signature");
+  }
+  return xdr.ScVal.scvMap([
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("public_key"), val: xdr.ScVal.scvBytes(Buffer.from(publicKey)) }),
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("signature"), val: xdr.ScVal.scvBytes(Buffer.from(signature)) }),
+  ]).toXDR();
 }
 
 /** Auth entries with the smart account's entry signed by the passkey payload. */

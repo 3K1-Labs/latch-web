@@ -9,9 +9,12 @@ export type DemoAdapterMode = "mock" | "live";
 export interface DemoAccount {
   /** Full Soroban smart-account contract address (C…). */
   address: string;
-  /** Opaque id of the passkey that approves actions for this account. */
+  /** Opaque id of the signer that approves actions for this account (the passkey's credential id, or the ML-DSA key data). */
   credentialId: string;
 }
+
+/** Which signer the account uses: a passkey, or an ML-DSA-65 key kept in this browser (post-quantum). */
+export type DemoSignerScheme = "passkey" | "mldsa";
 
 /** Steps shown while an account is created, in order. */
 export type CreateStep = "passkey" | "account" | "signer";
@@ -80,6 +83,10 @@ export type DemoErrorCode =
   /** The passkey prompt was closed/timed out, or the browser lacks passkeys. */
   | "passkey_cancelled"
   | "passkey_unsupported"
+  /** Post-quantum account: this browser can't keep or find its ML-DSA key. */
+  | "key_unavailable"
+  /** Post-quantum account: this browser already has one (Check restores it; Start over deletes it). */
+  | "account_exists"
   /** Create: the browser refused a new passkey for this site (InvalidStateError). */
   | "passkey_exists"
   /** Account deployment failed after the passkey existed (orphan passkey). */

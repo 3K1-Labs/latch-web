@@ -1,5 +1,6 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
+import type { DemoSignerScheme } from "@/lib/demo";
 import { AgentIcon, AppsIcon, FeeIcon, LedgerIcon, PasskeyIcon, PeopleIcon, PhoneIcon, RecoveryIcon, ShieldIcon, SparkIcon } from "./icons";
 import styles from "./demo.module.css";
 
@@ -56,13 +57,15 @@ const HOW_STEPS: readonly {
   },
 ];
 
-export function HowItWorks() {
+/** `signer` only swaps the word "passkey" for the post-quantum account; the claims are unchanged. */
+export function HowItWorks({ signer = "passkey" }: { signer?: DemoSignerScheme }) {
+  const keyName = signer === "mldsa" ? "post-quantum key" : "passkey";
   return (
     <section aria-labelledby="closing-how-title" className={styles.closing} id="closing-how">
       <div className={styles.closingIntro}>
         <ClosingHeader accent="Your account. Your say." id="how" label="06 · HOW IT WORKS" title="What happened when you approved." />
         <p className={`${styles.lede} ${styles.desktopOnly}`}>
-          Your passkey proves it’s you. Your Smart Account checks that proof against its rules. Only then does Stellar
+          Your {keyName} proves it’s you. Your Smart Account checks that proof against its rules. Only then does Stellar
           record the transaction.
         </p>
       </div>
@@ -78,7 +81,7 @@ export function HowItWorks() {
                 <span className={styles.mobileOnly}>{step.mobileTitle}</span>
               </span>
               <span className={styles.howBody}>
-                <span className={styles.desktopOnly}>{step.body}</span>
+                <span className={styles.desktopOnly}>{step.body.replace("your passkey", `your ${keyName}`)}</span>
                 <span className={styles.mobileOnly}>{step.mobileBody}</span>
               </span>
             </span>

@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
+    "@noble/post-quantum": "0.7.1",
     "@simplewebauthn/server": "13.3.0",
     "@stellar/stellar-sdk": "15.0.1",
     "@vercel/analytics": "^2.0.1",

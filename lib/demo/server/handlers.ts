@@ -8,14 +8,17 @@
  * rejected (422), rule_missing (409), expired (400), wrong_host (400),
  * not_found (404), forbidden (403), bad_request (400), failed (500/502).
  */
+import { createHash } from "node:crypto";
 import { StrKey } from "@stellar/stellar-sdk";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import { ERROR_SPENDING_LIMIT_EXCEEDED } from "../constants";
 import { b64uDecode, derToCompactLowS, encodeWebAuthnSigData } from "../webauthn-codec";
 import type * as chainModule from "./chain";
-import { ChainReadError, ChainRejectedError, RuleMissingError } from "./chain";
-import { DemoConfigError, readDemoServerConfig, resolveRelyingParty, WALLET_RP_ID, type DemoServerConfig } from "./config";
+import { ChainReadError, ChainRejectedError, RuleMissingError, type SignerScheme } from "./chain";
+import { DemoConfigError, readDemoServerConfig, requestOrigin, resolveRelyingParty, WALLET_RP_ID, type DemoServerConfig } from "./config";
 import type * as passkeysModule from "./passkeys";
+import { clientAddress, createRateLimiter } from "./rate-limit";
+import { encodeMlDsaSigData, MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_BYTES } from "./soroban-tx";
 import type { DemoPasskeyStore } from "./store";
 import { signToken, TokenError, verifyToken } from "./token";
 
@@ -25,12 +28,19 @@ export interface DemoHandlerDeps {
   chain: Pick<typeof chainModule, "predictAccountAddress" | "deployAccount" | "isDeployed" | "readAccountState" | "readBalance" | "prepareSend" | "prepareInstallLimit" | "submitSigned">;
   passkeys: Pick<typeof passkeysModule, "registrationOptions" | "verifyRegistration" | "authenticationOptions" | "verifyAuthentication">;
   log?: (message: string, error: unknown) => void;
+  /** Clock for the rate limits (tests). */
+  now?: () => number;
 }
 
 const MAX_BODY_BYTES = 16 * 1024;
 const PREPARED_TTL_MS = 4 * 60 * 1000;
 const KEY_DATA_HEX = /^04[0-9a-f]{128}[0-9a-f]{2,1024}$/i;
+/** ML-DSA key data: sha256(public key). */
+const MLDSA_KEY_DATA_HEX = /^[0-9a-f]{64}$/i;
 const MAX_AMOUNT_STROOPS = BigInt("1000000000000000");
+const PQ_DEPLOY_WINDOW_MS = 10 * 60 * 1000;
+const PQ_DEPLOYS_PER_CLIENT = 3;
+const PQ_DEPLOYS_PER_INSTANCE = 20;
 
 class HttpError extends Error {
   constructor(
@@ -80,9 +90,22 @@ function anyAddress(value: unknown): string {
   return value;
 }
 
-function keyDataHex(value: unknown): string {
-  if (typeof value !== "string" || !KEY_DATA_HEX.test(value)) throw new HttpError(400, "bad_request", "Invalid key data");
+/** "passkey" when absent, so the passkey flow's requests are unchanged. */
+function signerScheme(value: unknown): SignerScheme {
+  if (value === undefined || value === null || value === "passkey") return "passkey";
+  if (value === "mldsa") return "mldsa";
+  throw new HttpError(400, "bad_request", "Unknown signer scheme");
+}
+
+function keyDataHex(value: unknown, scheme: SignerScheme = "passkey"): string {
+  const pattern = scheme === "mldsa" ? MLDSA_KEY_DATA_HEX : KEY_DATA_HEX;
+  if (typeof value !== "string" || !pattern.test(value)) throw new HttpError(400, "bad_request", "Invalid key data");
   return value.toLowerCase();
+}
+
+/** The origin write routes accept: the passkey relying party's, or (no passkeys involved) the page's own. */
+function expectedOrigin(request: Request, config: DemoServerConfig, scheme: SignerScheme): string {
+  return scheme === "mldsa" ? requestOrigin(request, config) : resolveRelyingParty(request, config).origin;
 }
 
 function amount(value: unknown): bigint {
@@ -92,12 +115,28 @@ function amount(value: unknown): bigint {
   return stroops;
 }
 
-function b64u(value: unknown, name: string): Uint8Array {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,4096}$/.test(value)) throw new HttpError(400, "bad_request", `Invalid ${name}`);
+function b64u(value: unknown, name: string, maxChars = 4096): Uint8Array {
+  if (typeof value !== "string" || value.length > maxChars || !/^[A-Za-z0-9_-]+$/.test(value)) throw new HttpError(400, "bad_request", `Invalid ${name}`);
   return b64uDecode(value);
 }
 
+/** sig_data from { publicKey, signature } (base64url), after checking the key is the account's signer. */
+function mldsaSigData(value: unknown, keyData: string): Uint8Array {
+  const body = (value ?? {}) as Record<string, unknown>;
+  const publicKey = b64u(body.publicKey, "publicKey", 2700);
+  const signature = b64u(body.signature, "signature", 4500);
+  if (publicKey.length !== MLDSA65_PUBLIC_KEY_BYTES || signature.length !== MLDSA65_SIGNATURE_BYTES) {
+    throw new HttpError(400, "bad_request", "Invalid ML-DSA-65 signature");
+  }
+  if (createHash("sha256").update(publicKey).digest("hex") !== keyData) throw new HttpError(400, "bad_request", "This key isn't the account's signer");
+  return encodeMlDsaSigData(publicKey, signature);
+}
+
 export function createDemoHandlers(deps: DemoHandlerDeps) {
+  // pq/account has no passkey ceremony and the bundler pays every deploy, so it is the cheapest route to spam.
+  // These limits back up the platform rate limit (see README); they are per server instance.
+  const pqPerClient = createRateLimiter({ limit: PQ_DEPLOYS_PER_CLIENT, windowMs: PQ_DEPLOY_WINDOW_MS, now: deps.now });
+  const pqPerInstance = createRateLimiter({ limit: PQ_DEPLOYS_PER_INSTANCE, windowMs: PQ_DEPLOY_WINDOW_MS, now: deps.now });
   const log = deps.log ?? ((message, error) => console.error(`[demo] ${message}`, error));
 
   /** Runs a handler and turns every known failure into its JSON error. */
@@ -185,12 +224,41 @@ export function createDemoHandlers(deps: DemoHandlerDeps) {
       return json(200, { address: stored.accountAddress, credentialId: stored.credentialId, keyDataHex: stored.keyDataHex });
     }),
 
-    /** GET ?address=C…&keyDataHex=…: deployed, balance, spending limit and usage. */
+    /**
+     * POST { keyDataHex }: deploy a post-quantum account (one ML-DSA-65
+     * signer, key data sha256(public key)) through the demo factory, bundler
+     * paying. Idempotent: the same key always gets the same account. No
+     * record is kept: the browser holds the key, and the address follows
+     * from it.
+     */
+    pqAccount: handle("pq/account", async (request, config) => {
+      assertSameOrigin(request, requestOrigin(request, config));
+      const body = await readJson(request);
+      const key = keyDataHex(body.keyDataHex, "mldsa");
+      // Client first, so a refused client doesn't use up the instance's allowance.
+      let limited = pqPerClient.take(clientAddress(request));
+      if (limited.ok) limited = pqPerInstance.take("all");
+      if (!limited.ok) {
+        throw new HttpError(429, "rate_limited", "Too many accounts were created from here. Try again in a few minutes.", { retryAfterSeconds: limited.retryAfterSeconds });
+      }
+      let address: string;
+      try {
+        address = await deps.chain.deployAccount(config, key, "mldsa");
+      } catch (error) {
+        if (error instanceof ChainReadError) throw error;
+        log("pq account deploy failed", error);
+        throw new HttpError(502, "account_deploy_failed", "The account couldn't be created on Stellar testnet.");
+      }
+      return json(200, { address, keyDataHex: key });
+    }),
+
+    /** GET ?address=C…&keyDataHex=…[&scheme=mldsa]: deployed, balance, spending limit and usage. */
     account: handle("account", async (request, config) => {
       const params = new URL(request.url).searchParams;
       const address = contractAddress(params.get("address"));
-      const key = params.get("keyDataHex") ? keyDataHex(params.get("keyDataHex")) : null;
-      const state = await deps.chain.readAccountState(config, address, key);
+      const scheme = signerScheme(params.get("scheme"));
+      const key = params.get("keyDataHex") ? keyDataHex(params.get("keyDataHex"), scheme) : null;
+      const state = await deps.chain.readAccountState(config, address, key, scheme);
       return json(200, state);
     }),
 
@@ -208,35 +276,42 @@ export function createDemoHandlers(deps: DemoHandlerDeps) {
      * when the limit is already there.
      */
     prepare: handle("prepare", async (request, config) => {
-      assertSameOrigin(request, resolveRelyingParty(request, config).origin);
       const body = await readJson(request);
+      const scheme = signerScheme(body.scheme);
+      assertSameOrigin(request, expectedOrigin(request, config, scheme));
       const address = contractAddress(body.address);
-      const key = keyDataHex(body.keyDataHex);
+      const key = keyDataHex(body.keyDataHex, scheme);
       let prepared;
       if (body.action === "send") {
         const to = anyAddress(body.to);
         if (to === address) throw new HttpError(400, "bad_request", "Choose a different recipient");
-        prepared = await deps.chain.prepareSend(config, address, key, to, amount(body.amountStroops));
+        prepared = await deps.chain.prepareSend(config, address, key, to, amount(body.amountStroops), scheme);
       } else if (body.action === "install-limit") {
-        prepared = await deps.chain.prepareInstallLimit(config, address, key);
+        prepared = await deps.chain.prepareInstallLimit(config, address, key, scheme);
         if (!prepared) return json(200, { installed: true });
       } else {
         throw new HttpError(400, "bad_request", "Unknown action");
       }
-      const token = signToken({ purpose: "tx", action: body.action, address, keyDataHex: key, prepared }, config.bundlerSecret, PREPARED_TTL_MS);
+      const token = signToken({ purpose: "tx", action: body.action, address, keyDataHex: key, scheme, prepared }, config.bundlerSecret, PREPARED_TTL_MS);
       return json(200, { token, authDigestHex: prepared.authDigestHex });
     }),
 
     /**
-     * POST { token, assertion: { authenticatorData, clientDataJSON, signature } } (base64url):
-     * attaches the passkey signature, checks it against the account's rules,
-     * and submits with the bundler paying. Over the limit: 422
+     * POST { token, assertion: { authenticatorData, clientDataJSON, signature } }
+     * (passkey) or { token, mldsa: { publicKey, signature } } (post-quantum),
+     * base64url: attaches the signature, checks it against the account's
+     * rules, and submits with the bundler paying. Over the limit: 422
      * spending_limit_exceeded, and nothing is submitted.
      */
     submit: handle("submit", async (request, config) => {
-      assertSameOrigin(request, resolveRelyingParty(request, config).origin);
       const body = await readJson(request);
-      const token = verifyToken<{ purpose: "tx"; keyDataHex: string; prepared: chainModule.PreparedTx }>(body.token, config.bundlerSecret, "tx");
+      const token = verifyToken<{ purpose: "tx"; keyDataHex: string; scheme?: SignerScheme; prepared: chainModule.PreparedTx }>(body.token, config.bundlerSecret, "tx");
+      const scheme = token.scheme ?? "passkey";
+      assertSameOrigin(request, expectedOrigin(request, config, scheme));
+      if (scheme === "mldsa") {
+        const result = await deps.chain.submitSigned(config, token.prepared, token.keyDataHex, mldsaSigData(body.mldsa, token.keyDataHex), "mldsa");
+        return json(200, result);
+      }
       const assertion = (body.assertion ?? {}) as Record<string, unknown>;
       let sigData: Uint8Array;
       try {

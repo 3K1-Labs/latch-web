@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   createDemoAdapter,
+  createPqDemoAdapter,
   DEMO_EXPLORER_TX_URL,
   DEMO_PERIOD_LEDGERS,
   DEMO_SPENDING_LIMIT_STROOPS,
@@ -15,9 +16,11 @@ import {
   type CreateStep,
   type DemoAccount,
   type DemoAdapter,
+  type DemoSignerScheme,
   type DemoStep,
   type SendStep,
 } from "@/lib/demo";
+import { trackDemo, type DemoEvent } from "@/lib/demo/analytics";
 import { MockDemoAdapter } from "@/lib/demo/mock-adapter";
 import { useDemoProgress } from "@/lib/demo/use-demo-progress";
 import { useSiteTheme } from "../use-site-theme";
@@ -50,13 +53,35 @@ type RestoreStatus = "unchecked" | "checking" | "ok";
  * and focuses its heading. The one addition to latch's flow is the spending
  * limit, approved before the first send.
  */
+
+/** "We couldn't restore", worded for the account's kind (a post-quantum account has no passkey to sign in with). */
+function restoreFailedNotice(scheme: DemoSignerScheme): string {
+  return scheme === "mldsa"
+    ? "We could not restore your post-quantum account. Retry below; your key stays in this browser."
+    : "We could not restore your session. Retry below or sign in with your existing passkey.";
+}
+
 export function DemoPage() {
   // Created once per page view; never replaced, so state (not a ref) is safe to read in render.
-  const [adapter] = useState<DemoAdapter>(createDemoAdapter);
-  const live = adapter.mode === "live";
+  // One per kind of account: a passkey account, or the post-quantum one (an ML-DSA-65 key in this browser).
+  const [passkeyAdapter] = useState<DemoAdapter>(createDemoAdapter);
+  const [pqAdapter] = useState<DemoAdapter>(createPqDemoAdapter);
+  const live = passkeyAdapter.mode === "live";
+  const track = (event: DemoEvent) => trackDemo(event, live ? "live" : "simulated");
 
   const { theme, toggleTheme } = useSiteTheme({ light: "#fffaec", dark: "#111111" });
-  const { hydrated, progress, save, clear } = useDemoProgress();
+  const { hydrated, progress, save: saveProgress, clear } = useDemoProgress();
+  /** The kind of account being created when there is none yet. */
+  const [chosenScheme, setChosenScheme] = useState<DemoSignerScheme>("passkey");
+  /** The account's signer: the saved account's, else the one being created. */
+  const scheme: DemoSignerScheme = progress && progress.step > 0 ? (progress.scheme ?? "passkey") : chosenScheme;
+  const adapter = scheme === "mldsa" ? pqAdapter : passkeyAdapter;
+  /** Saves progress for the current account, keeping its kind. */
+  const save = useCallback(
+    (step: DemoStep, accountAddress: string | null, forScheme: DemoSignerScheme = scheme) =>
+      saveProgress(step, accountAddress, forScheme === "mldsa" ? "mldsa" : undefined),
+    [saveProgress, scheme],
+  );
   const stepOverride = useSyncExternalStore(noopSubscribe, readStepOverride, () => null);
   const passkeyHost = useSyncExternalStore(noopSubscribe, readPasskeyHost, () => true);
   /** Live demo on a host where passkeys can't work (*.vercel.app previews): link to uselatch.app instead. */
@@ -131,15 +156,19 @@ export function DemoPage() {
           setRestoreStatus("ok");
           if (restored?.address === expected) return;
           clear();
-          setNotice("We could not restore your session. Sign in with your existing passkey, or create a new account.");
+          setNotice(
+            scheme === "mldsa"
+              ? "This browser no longer has the key for your post-quantum account. Create a new account."
+              : "We could not restore your session. Sign in with your existing passkey, or create a new account.",
+          );
         })
         .catch(() => {
           if (!mountedRef.current) return;
           setRestoreStatus("ok");
-          setNotice("We could not restore your session. Retry below or sign in with your existing passkey.");
+          setNotice(restoreFailedNotice(scheme));
         });
     });
-  }, [adapter, clear, hydrated, live, offsite, progress, restoreStatus]);
+  }, [adapter, clear, hydrated, live, offsite, progress, restoreStatus, scheme]);
 
   // If creating hasn't made progress after a few seconds, say why (usually a cold backend).
   useEffect(() => {
@@ -218,28 +247,32 @@ export function DemoPage() {
     receiptsLoadedFor.current = null;
   }
 
-  async function handleCreate() {
+  async function handleCreate(kind: DemoSignerScheme = "passkey") {
     if (createPhase === "creating" || signingIn) return;
+    const creator = kind === "mldsa" ? pqAdapter : passkeyAdapter;
+    setChosenScheme(kind);
     setNotice(null);
     setCreatePhase("creating");
     setCompletedSteps([]);
     setCreateError(null);
     setSlowCreate(false);
-    announce("Creating your passkey. Keep this tab open.");
+    announce(kind === "mldsa" ? "Creating your post-quantum key. Keep this tab open." : "Creating your passkey. Keep this tab open.");
     try {
-      const created = await adapter.createAccount({
+      const created = await creator.createAccount({
         onStep: (next) => setCompletedSteps((steps) => (steps.includes(next) ? steps : [...steps, next])),
       });
       forgetVisit();
       setChain({ balanceStroops: BigInt(0), rule: null, usedStroops: BigInt(0) });
       setCreatePhase("idle");
-      save(1, created.address);
+      save(1, created.address, kind);
+      track({ name: "Demo Account Created", scheme: kind });
       pendingFocus.current = "fund-title";
       announce("Your account is ready. Next: add test funds.");
     } catch (caught) {
       const error = isDemoError(caught) ? caught : new DemoError("network_unavailable", "Something went wrong. Nothing was created.");
       setCreateError(error);
       setCreatePhase("error");
+      track({ name: "Demo Account Failed", scheme: kind, code: error.code });
       announce(`${error.message} You can try again safely.`);
     }
   }
@@ -251,19 +284,21 @@ export function DemoPage() {
     setSigningIn(true);
     announce("Sign in with your passkey.");
     try {
-      const found = await adapter.restoreSession({ prompt: true });
+      // Sign in is for passkey accounts; a post-quantum key only exists in the browser that made it.
+      const found = await passkeyAdapter.restoreSession({ prompt: true });
       if (!found) {
         const message = "We didn’t find an account for this passkey. Create one instead.";
         setNotice(message);
         announce(message);
         return;
       }
-      const state = await adapter.getAccountState(found);
+      const state = await passkeyAdapter.getAccountState(found);
       if (found.address !== address) forgetVisit();
       setChain(state);
       setRestoreStatus("ok");
+      setChosenScheme("passkey");
       const nextStep = progress?.accountAddress === found.address ? progress.step : inferStepFromChain(state);
-      save(nextStep, found.address);
+      save(nextStep, found.address, "passkey");
       pendingFocus.current = nextStep >= 2 ? "send-title" : "fund-title";
       announce("Signed in. Welcome back.");
     } catch (caught) {
@@ -281,26 +316,52 @@ export function DemoPage() {
     setChecking(true);
     setNotice(null);
     try {
-      const found = await adapter.restoreSession();
+      // The current account's kind first, then the other: either kind may be saved in this browser.
+      const order: DemoSignerScheme[] = scheme === "mldsa" ? ["mldsa", "passkey"] : ["passkey", "mldsa"];
+      let found: DemoAccount | null = null;
+      let foundScheme: DemoSignerScheme = scheme;
+      let failed = false;
+      for (const kind of order) {
+        // One kind failing (e.g. the network for the passkey account) must not stop the other from being found.
+        try {
+          found = await (kind === "mldsa" ? pqAdapter : passkeyAdapter).restoreSession();
+        } catch {
+          failed = true;
+          continue;
+        }
+        if (found) {
+          foundScheme = kind;
+          break;
+        }
+      }
       if (!found) {
-        setNotice("No account found in this browser session. Sign in with your passkey, or create an account.");
+        setNotice(
+          failed
+            ? restoreFailedNotice(scheme)
+            : scheme === "mldsa"
+              ? "No account found in this browser. Create an account to start again."
+              : "No account found in this browser session. Sign in with your passkey, or create an account.",
+        );
         return;
       }
-      const state = await adapter.getAccountState(found);
+      const state = await (foundScheme === "mldsa" ? pqAdapter : passkeyAdapter).getAccountState(found);
       setChain(state);
       setRestoreStatus("ok");
-      if (found.address !== address) save(inferStepFromChain(state), found.address);
+      setChosenScheme(foundScheme);
+      if (found.address !== address || foundScheme !== scheme) save(inferStepFromChain(state), found.address, foundScheme);
       announce("Account checked.");
     } catch {
-      setNotice("We could not restore your session. Retry below or sign in with your existing passkey.");
+      setNotice(restoreFailedNotice(scheme));
     } finally {
       setChecking(false);
     }
   }
 
   async function handleReset(focusId = "create-title") {
-    await adapter.reset();
+    // Both kinds: otherwise Check could bring back the other kind's account after "Start over".
+    await Promise.all([passkeyAdapter.reset(), pqAdapter.reset()]);
     clear();
+    setChosenScheme("passkey");
     forgetVisit();
     setCreatePhase("idle");
     setCreateError(null);
@@ -348,6 +409,7 @@ export function DemoPage() {
       explorerUrl: live && result.txHash ? `${DEMO_EXPLORER_TX_URL}/${result.txHash}` : undefined,
     });
     if (step < 3) save(3, account.address);
+    track({ name: "Demo Limit Set", scheme });
   }
 
   async function handleSend(to: string, amountStroops: bigint, onStep: (step: SendStep) => void): Promise<"success" | "pending"> {
@@ -372,10 +434,12 @@ export function DemoPage() {
     setBlocked(null);
     // Only a confirmed payment completes Try it.
     if (result.status === "success" && step < 4) save(4, account.address);
+    track({ name: "Demo Send", scheme, status: result.status === "success" ? "success" : "pending" });
     return result.status;
   }
 
   function handleBlocked(amountStroops: bigint) {
+    track({ name: "Demo Send Blocked", scheme });
     setBlocked(amountStroops);
     setBlockedMax((current) => (current === null || amountStroops > current ? amountStroops : current));
   }
@@ -421,7 +485,10 @@ export function DemoPage() {
           // After hydration only: the adapter (and so mock vs live) is chosen from the URL in the browser.
           simulated={hydrated && !live}
           onCheck={handleCheck}
-          onCreate={handleCreate}
+          onCreate={() => handleCreate("passkey")}
+          onCreatePq={() => handleCreate("mldsa")}
+          onPqExplainerOpen={() => track({ name: "Demo PQ Explainer Opened" })}
+          scheme={scheme}
           onSignIn={handleSignIn}
           onStartOver={handleStartOver}
           recovering={recovering && !offsite}
@@ -455,11 +522,12 @@ export function DemoPage() {
           onSend={handleSend}
           setupReceipt={setupReceipt}
           showExplorerLinks={explorerLinks}
+          signer={scheme}
           usedStroops={chain?.usedStroops ?? BigInt(0)}
           variant={variant(sent)}
         />
         ) : null}
-        {shown.control ? <ControlChapter onExplore={() => setExploredControl(true)} variant={variant(exploredControl)} /> : null}
+        {shown.control ? <ControlChapter onExplore={() => setExploredControl(true)} signer={scheme} variant={variant(exploredControl)} /> : null}
         {shown.finish ? (
         <JourneyChapter
           facts={{
@@ -476,7 +544,7 @@ export function DemoPage() {
           variant={variant(journeyDone)}
         />
         ) : null}
-        {shown["closing-how"] ? <HowItWorks /> : null}
+        {shown["closing-how"] ? <HowItWorks signer={scheme} /> : null}
         {shown["closing-why"] ? <WhySmartAccounts /> : null}
 
         {/* The page's one status voice: every state change is announced here. */}

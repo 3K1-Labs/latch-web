@@ -57,3 +57,7 @@ export function parseXlmAmount(value: string): bigint | null {
   const stroops = BigInt(whole) * STROOPS_PER_XLM + BigInt(fraction.padEnd(7, "0"));
   return stroops > BigInt(0) ? stroops : null;
 }
+
+/** ML-DSA-65 (NIST FIPS 204) sizes, shared by the browser key (pq-key.ts) and the server's XDR encoder (soroban-tx.ts). */
+export const MLDSA65_PUBLIC_KEY_BYTES = 1952;
+export const MLDSA65_SIGNATURE_BYTES = 3309;

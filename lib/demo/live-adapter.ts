@@ -49,13 +49,13 @@ export interface LiveEnvironment {
 /** Account details kept in this browser: the credential and key data are needed to sign. v2: the demo's own backend. */
 export const LIVE_ACCOUNT_KEY = "latch-demo-live-account-v2";
 
-interface StoredAccount {
+export interface StoredAccount {
   address: string;
   credentialId: string;
   keyDataHex: string;
 }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string | undefined,
@@ -65,7 +65,7 @@ class ApiError extends Error {
   }
 }
 
-interface AccountStateJSON {
+export interface AccountStateJSON {
   deployed: boolean;
   balanceStroops: string;
   rule: { id: number; limitStroops: string; periodLedgers: number } | null;
@@ -97,7 +97,7 @@ export function passkeyDisplayName(when: Date): string {
   return `Latch demo · ${stamp}`;
 }
 
-function toState(json: AccountStateJSON): AccountState {
+export function toState(json: AccountStateJSON): AccountState {
   return {
     balanceStroops: BigInt(json.balanceStroops),
     rule: json.rule ? { limitStroops: BigInt(json.rule.limitStroops), periodLedgers: json.rule.periodLedgers } : null,
@@ -107,10 +107,12 @@ function toState(json: AccountStateJSON): AccountState {
 
 export class LiveDemoAdapter implements DemoAdapter {
   readonly mode = "live" as const;
-  private readonly env: LiveEnvironment;
+  /** The account's signer: a passkey here; PqDemoAdapter overrides the hooks below for ML-DSA. */
+  readonly scheme: "passkey" | "mldsa" = "passkey";
+  protected readonly env: LiveEnvironment;
 
   constructor(
-    private readonly config: LiveConfig,
+    protected readonly config: LiveConfig,
     env: Partial<LiveEnvironment> = {},
   ) {
     this.env = { ...defaultEnvironment(), ...env };
@@ -153,7 +155,7 @@ export class LiveDemoAdapter implements DemoAdapter {
   async restoreSession(options: RestoreOptions = {}): Promise<DemoAccount | null> {
     if (!options.prompt) {
       // Silent: the account this browser knows about, if it is on testnet.
-      const stored = this.loadAccount();
+      const stored = await this.loadAccount();
       if (!stored) return null;
       const state = await this.api<AccountStateJSON>("GET", `/account?${new URLSearchParams({ address: stored.address })}`);
       return state.deployed ? { address: stored.address, credentialId: stored.credentialId } : null;
@@ -178,9 +180,10 @@ export class LiveDemoAdapter implements DemoAdapter {
 
   /** Throws (never "no rule") when the network can't be read, so the page keeps showing "—". */
   async getAccountState(account: DemoAccount): Promise<AccountState> {
-    const stored = this.loadAccount();
+    const stored = await this.loadAccount();
     const query = new URLSearchParams({ address: account.address });
     if (stored?.address === account.address) query.set("keyDataHex", stored.keyDataHex);
+    if (this.scheme !== "passkey") query.set("scheme", this.scheme);
     const json = await this.api<AccountStateJSON>("GET", `/account?${query}`).catch((error: unknown) => {
       throw this.networkError(error, "Nothing changed.");
     });
@@ -233,21 +236,22 @@ export class LiveDemoAdapter implements DemoAdapter {
    */
   async installSpendingRule(account: DemoAccount, rule?: SpendingRuleParams): Promise<InstallRuleResult> {
     void rule; // the limit and period are fixed on the server on purpose
-    const stored = this.requireAccount(account, "Nothing was changed.");
-    this.assertPasskeyHost("Nothing was changed.");
+    const stored = await this.requireAccount(account, "Nothing was changed.");
+    await this.assertCanSign("Nothing was changed.");
 
     const prepared = await this.api<Prepared | { installed: true }>("POST", "/prepare", {
       action: "install-limit",
       address: stored.address,
       keyDataHex: stored.keyDataHex,
+      ...this.schemeField(),
     }).catch((error: unknown) => {
       if (error instanceof ApiError && error.code === "network_unavailable") throw this.networkError(error, "Nothing was changed.");
       throw new DemoError("rule_install_failed", "The spending limit couldn’t be prepared. Nothing was changed.");
     });
     if ("installed" in prepared) return { txHash: "", rule: LIMIT_RULE };
 
-    const assertion = await this.signDigest(stored, prepared.authDigestHex, "Nothing was changed.");
-    const submitted = await this.api<{ hash: string; status: "success" | "failed" | "pending" }>("POST", "/submit", { token: prepared.token, assertion }).catch(
+    const signature = await this.signDigest(stored, prepared.authDigestHex, "Nothing was changed.");
+    const submitted = await this.api<{ hash: string; status: "success" | "failed" | "pending" }>("POST", "/submit", { token: prepared.token, ...signature }).catch(
       (error: unknown) => {
         if (error instanceof ApiError && error.status === 422) throw new DemoError("rule_install_failed", "Your account refused the change. Nothing was changed.");
         throw this.networkError(error, "Nothing was changed.");
@@ -261,8 +265,8 @@ export class LiveDemoAdapter implements DemoAdapter {
   }
 
   async send(request: SendRequest): Promise<SendResult> {
-    const stored = this.requireAccount(request.account, "Nothing was sent.");
-    this.assertPasskeyHost("Nothing was sent.");
+    const stored = await this.requireAccount(request.account, "Nothing was sent.");
+    await this.assertCanSign("Nothing was sent.");
 
     const prepared = await this.api<Prepared>("POST", "/prepare", {
       action: "send",
@@ -270,16 +274,17 @@ export class LiveDemoAdapter implements DemoAdapter {
       keyDataHex: stored.keyDataHex,
       to: request.to,
       amountStroops: request.amountStroops.toString(),
+      ...this.schemeField(),
     }).catch((error: unknown) => {
       throw this.prepareSendError(error);
     });
 
-    const assertion = await this.signDigest(stored, prepared.authDigestHex, "Nothing was sent.");
+    const signature = await this.signDigest(stored, prepared.authDigestHex, "Nothing was sent.");
     request.onStep?.("signed");
     // The server now checks the signed payment against the account's rules before submitting.
     request.onStep?.("checking");
 
-    const submitted = await this.api<{ hash: string; status: "success" | "failed" | "pending" }>("POST", "/submit", { token: prepared.token, assertion }).catch(
+    const submitted = await this.api<{ hash: string; status: "success" | "failed" | "pending" }>("POST", "/submit", { token: prepared.token, ...signature }).catch(
       (error: unknown) => {
         if (error instanceof ApiError && error.code === "spending_limit_exceeded") {
           throw new DemoError("spending_limit_exceeded", "Your rule said no. Nothing was sent.", { contractErrorCode: ERROR_SPENDING_LIMIT_EXCEEDED });
@@ -318,6 +323,34 @@ export class LiveDemoAdapter implements DemoAdapter {
     this.env.storage?.removeItem(LIVE_ACCOUNT_KEY);
   }
 
+  /* ---- signer hooks (overridden for ML-DSA) ---------------------------- */
+
+  /** Throws a DemoError when this browser can't sign for the account here. */
+  protected async assertCanSign(nothing: string): Promise<void> {
+    this.assertPasskeyHost(nothing);
+  }
+
+  /** The /submit body's signature part for the server's auth digest: the passkey's assertion. */
+  protected async signDigest(stored: StoredAccount, authDigestHex: string, nothing: string): Promise<Record<string, unknown>> {
+    return { assertion: await this.passkeyAssertion(stored, authDigestHex, nothing) };
+  }
+
+  /** The account this browser can sign for. */
+  protected async loadAccount(): Promise<StoredAccount | null> {
+    try {
+      const raw = this.env.storage?.getItem(LIVE_ACCOUNT_KEY);
+      const value = raw ? (JSON.parse(raw) as Partial<StoredAccount>) : null;
+      return value?.address && value.credentialId && value.keyDataHex ? (value as StoredAccount) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Sent with /prepare so the server uses the right verifier; absent for passkeys, so their requests are unchanged. */
+  private schemeField(): { scheme?: "mldsa" } {
+    return this.scheme === "passkey" ? {} : { scheme: this.scheme };
+  }
+
   /* ---- helpers -------------------------------------------------------- */
 
   private assertPasskeyHost(nothing: string) {
@@ -330,7 +363,7 @@ export class LiveDemoAdapter implements DemoAdapter {
   }
 
   /** After a submit that wasn't confirmed in time: is the limit on chain now? */
-  private async limitConfirmed(account: DemoAccount): Promise<boolean> {
+  protected async limitConfirmed(account: DemoAccount): Promise<boolean> {
     for (let attempt = 0; attempt < 5; attempt++) {
       await this.env.sleep(3000);
       const state = await this.getAccountState(account).catch(() => null);
@@ -363,7 +396,7 @@ export class LiveDemoAdapter implements DemoAdapter {
   }
 
   /** The passkey signs the server's auth digest; the server turns the assertion into WebAuthnSigData. */
-  private async signDigest(stored: StoredAccount, authDigestHex: string, nothing: string) {
+  private async passkeyAssertion(stored: StoredAccount, authDigestHex: string, nothing: string) {
     const assertion = await this.passkey(
       "get",
       {
@@ -394,7 +427,7 @@ export class LiveDemoAdapter implements DemoAdapter {
     return this.networkError(error, "Nothing was sent.");
   }
 
-  private networkError(error: unknown, nothing: string): DemoError {
+  protected networkError(error: unknown, nothing: string): DemoError {
     if (error instanceof DemoError) return error;
     if (error instanceof ApiError && error.code === "wrong_host") {
       return new DemoError("passkey_unsupported", `Passkeys for this demo don’t work on this page. ${nothing}`);
@@ -402,10 +435,14 @@ export class LiveDemoAdapter implements DemoAdapter {
     if (error instanceof ApiError && error.code === "network_unavailable") {
       return new DemoError("network_unavailable", `Stellar testnet couldn’t be reached. ${nothing}`);
     }
+    // The demo's own limit (rate_limited) or the platform's WAF rule: the server answered, it said "not now".
+    if (error instanceof ApiError && error.status === 429) {
+      return new DemoError("network_unavailable", `Too many requests from here. Wait a few minutes and try again. ${nothing}`);
+    }
     return new DemoError("network_unavailable", `The demo’s server couldn’t be reached. ${nothing}`);
   }
 
-  private async api<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  protected async api<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     const response = await this.env.fetch(`${this.config.apiUrl}${path}`, {
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
@@ -417,16 +454,6 @@ export class LiveDemoAdapter implements DemoAdapter {
     return json;
   }
 
-  private loadAccount(): StoredAccount | null {
-    try {
-      const raw = this.env.storage?.getItem(LIVE_ACCOUNT_KEY);
-      const value = raw ? (JSON.parse(raw) as Partial<StoredAccount>) : null;
-      return value?.address && value.credentialId && value.keyDataHex ? (value as StoredAccount) : null;
-    } catch {
-      return null;
-    }
-  }
-
   private saveAccount(account: StoredAccount) {
     try {
       this.env.storage?.setItem(LIVE_ACCOUNT_KEY, JSON.stringify({ address: account.address, credentialId: account.credentialId, keyDataHex: account.keyDataHex }));
@@ -435,12 +462,15 @@ export class LiveDemoAdapter implements DemoAdapter {
     }
   }
 
-  private requireAccount(account: DemoAccount, nothing: string): StoredAccount {
-    const stored = this.loadAccount();
-    if (!stored || stored.address !== account.address) {
-      throw new DemoError("network_unavailable", `Sign in with your passkey first. ${nothing}`);
-    }
+  private async requireAccount(account: DemoAccount, nothing: string): Promise<StoredAccount> {
+    const stored = await this.loadAccount();
+    if (!stored || stored.address !== account.address) throw this.noAccountError(nothing);
     return stored;
+  }
+
+  /** No signer for this account in this browser. */
+  protected noAccountError(nothing: string): DemoError {
+    return new DemoError("network_unavailable", `Sign in with your passkey first. ${nothing}`);
   }
 }
 

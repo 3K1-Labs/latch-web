@@ -17,7 +17,9 @@ const base = {
   offsite: null,
   simulated: false,
   showExplorerLinks: true,
+  scheme: "passkey" as const,
   onCreate: noop,
+  onCreatePq: noop,
   onSignIn: noop,
   onCheck: noop,
   onStartOver: noop,
@@ -53,5 +55,16 @@ describe("hero: account card on phones", () => {
   test("the simulated walkthrough says nothing is deployed on the phone card too", () => {
     const html = renderToStaticMarkup(<Hero {...base} account={{ address: ADDRESS, credentialId: "c" }} simulated showExplorerLinks={false} />);
     expect(mobileCard(html)).toContain("In this simulation nothing is deployed");
+  });
+
+  test("the post-quantum account's phone card names its ML-DSA signer", () => {
+    const html = renderToStaticMarkup(<Hero {...base} account={{ address: ADDRESS, credentialId: "c" }} scheme="mldsa" />);
+    expect(mobileCard(html)).toContain("Its only signer is your post-quantum key");
+  });
+
+  test("before an account, the post-quantum option sits beside the passkey buttons", () => {
+    const html = renderToStaticMarkup(<Hero {...base} account={null} />);
+    expect(html).toContain("Create my account");
+    expect(html).toContain("Create a post-quantum account");
   });
 });
