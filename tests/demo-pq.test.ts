@@ -99,6 +99,32 @@ describe("post-quantum API", () => {
     expect((await response.json()).code).toBe("account_deploy_failed");
   });
 
+  test("pq/account is rate limited per client and per instance", async () => {
+    let now = 0;
+    // Handlers with a controllable clock.
+    const calls: unknown[] = [];
+    const limited = createDemoHandlers({
+      config: () => config,
+      log: () => {},
+      now: () => now,
+      store: { save: async () => {}, find: async () => null, updateSignCount: async () => {} },
+      chain: { deployAccount: async () => (calls.push(1), ACCOUNT) } as unknown as DemoHandlerDeps["chain"],
+      passkeys: {} as DemoHandlerDeps["passkeys"],
+    });
+    const from = (ip: string) => request("/pq/account", { keyDataHex: KEY.keyDataHex }, { origin: ORIGIN, "x-real-ip": ip });
+    for (let i = 0; i < 3; i++) expect((await limited.pqAccount(from("1.1.1.1"))).status).toBe(200);
+    const refused = await limited.pqAccount(from("1.1.1.1"));
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ code: "rate_limited", retryAfterSeconds: 600 });
+    expect(calls.length).toBe(3);
+    // Another client still gets through, until the instance-wide cap.
+    for (let i = 0; i < 17; i++) expect((await limited.pqAccount(from(`2.2.2.${i}`))).status).toBe(200);
+    expect((await limited.pqAccount(from("3.3.3.3"))).status).toBe(429);
+    // The window rolls over.
+    now += 10 * 60 * 1000;
+    expect((await limited.pqAccount(from("1.1.1.1"))).status).toBe(200);
+  });
+
   test("account and prepare pass the scheme to the chain; the token carries it", async () => {
     const seen: string[] = [];
     const { handlers } = server({
@@ -196,6 +222,32 @@ describe("PqDemoAdapter", () => {
     fail = false;
     await pq.createAccount();
     expect(requests[1].body).toEqual(requests[0].body);
+  });
+
+  test("never replaces the key of a deployed account", async () => {
+    const keys = memoryPqKeyStore({ seed: new Uint8Array(SEED), keyDataHex: KEY.keyDataHex, address: ACCOUNT });
+    const { pq, requests } = adapter({}, keys);
+    await expect(pq.createAccount()).rejects.toMatchObject({ code: "account_exists" });
+    expect((await keys.load())?.keyDataHex).toBe(KEY.keyDataHex);
+    expect(requests).toEqual([]);
+  });
+
+  test("a key store that can't be read is an error, not a missing key", async () => {
+    const saved: unknown[] = [];
+    const broken: PqKeyStore = {
+      available: () => true,
+      load: async () => {
+        throw new Error("IndexedDB hiccup");
+      },
+      save: async (record) => void saved.push(record),
+      clear: async () => {},
+    };
+    const { pq, requests } = adapter({}, broken);
+    await expect(pq.createAccount()).rejects.toMatchObject({ code: "key_unavailable" });
+    expect(saved).toEqual([]);
+    // Restoring must fail loudly too, so the page offers "Retry" instead of "Create a new account".
+    await expect(pq.restoreSession()).rejects.toMatchObject({ code: "key_unavailable" });
+    expect(requests).toEqual([]);
   });
 
   test("sends with an ML-DSA signature the server can check", async () => {

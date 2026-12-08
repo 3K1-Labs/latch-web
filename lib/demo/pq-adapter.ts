@@ -1,6 +1,6 @@
 import { DemoError, type CreateAccountOptions, type DemoAccount, type RestoreOptions } from "./adapter";
 import { LiveDemoAdapter, type AccountStateJSON, type LiveConfig, type LiveEnvironment, type StoredAccount } from "./live-adapter";
-import { browserPqKeyStore, generatePqKey, signDigest, type PqKeyStore } from "./pq-key";
+import { browserPqKeyStore, generatePqKey, signDigest, type PqKeyRecord, type PqKeyStore } from "./pq-key";
 import { b64uEncode, hexDecode } from "./webauthn-codec";
 
 /**
@@ -30,8 +30,21 @@ export class PqDemoAdapter extends LiveDemoAdapter {
   override async createAccount(options: CreateAccountOptions = {}): Promise<DemoAccount> {
     this.assertKeyStore("Nothing was created.");
     // A key without an account (a deploy that failed earlier) is reused, so "Try again" gets the same account.
-    let record = await this.keys.load().catch(() => null);
-    if (!record || record.address) {
+    let record: PqKeyRecord | null;
+    try {
+      record = await this.keys.load();
+    } catch {
+      // Unreadable is not "no key": a new key here could replace the key of a deployed account.
+      throw new DemoError("key_unavailable", "This browser couldn’t read its post-quantum key. Try again. Nothing was created.");
+    }
+    if (record?.address) {
+      // Replacing this key would lose that account for good.
+      throw new DemoError(
+        "account_exists",
+        "This browser already has a post-quantum account. Use Check to restore it, or Start over to delete it first. Nothing was created.",
+      );
+    }
+    if (!record) {
       const key = await generatePqKey();
       record = { seed: key.seed, keyDataHex: key.keyDataHex, address: null };
       try {
@@ -76,7 +89,13 @@ export class PqDemoAdapter extends LiveDemoAdapter {
 
   protected override async loadAccount(): Promise<StoredAccount | null> {
     if (!this.keys.available()) return null;
-    const record = await this.keys.load().catch(() => null);
+    let record: PqKeyRecord | null;
+    try {
+      record = await this.keys.load();
+    } catch {
+      // A failed read must not look like "no key": the page would then offer to create a new account over it.
+      throw new DemoError("key_unavailable", "This browser couldn’t read its post-quantum key right now. Nothing changed; try again.");
+    }
     if (!record?.address) return null;
     return { address: record.address, credentialId: record.keyDataHex, keyDataHex: record.keyDataHex };
   }

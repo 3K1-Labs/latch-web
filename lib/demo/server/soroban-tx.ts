@@ -8,6 +8,7 @@
  */
 import { Account, Address, Asset, Networks, Operation, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { DEMO_PERIOD_LEDGERS, DEMO_SPENDING_LIMIT_STROOPS, SPENDING_LIMIT_POLICY_ADDRESS } from "../constants";
+import { MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_BYTES } from "../constants";
 
 export const TESTNET_PASSPHRASE = Networks.TESTNET;
 
@@ -107,8 +108,7 @@ export function webAuthnAuthPayload(verifierAddress: string, keyData: Uint8Array
 }
 
 /** ML-DSA-65 sizes (FIPS 204). */
-export const MLDSA65_PUBLIC_KEY_BYTES = 1952;
-export const MLDSA65_SIGNATURE_BYTES = 3309;
+export { MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_BYTES };
 
 /**
  * sig_data for the ML-DSA verifier (latch-contracts demo/mldsa-verifier):

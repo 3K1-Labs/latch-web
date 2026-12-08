@@ -15,9 +15,10 @@
  * sha256(public key) as the signer's key data.
  */
 
+import { MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_BYTES } from "./constants";
+
+export { MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_BYTES };
 export const MLDSA_CONTEXT = "latch-mldsa-v1";
-export const MLDSA65_PUBLIC_KEY_BYTES = 1952;
-export const MLDSA65_SIGNATURE_BYTES = 3309;
 
 /** What is kept for the account: the seed, its key data and (once deployed) the account address. */
 export interface PqKeyRecord {

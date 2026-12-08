@@ -163,7 +163,7 @@ export function Hero(props: HeroProps) {
 
   let card;
   if (ready) card = <AccountCard account={account} scheme={scheme} showExplorerLinks={props.showExplorerLinks} simulated={props.simulated} />;
-  else if (creating) card = <CreatingCard completedSteps={props.completedSteps} scheme={scheme} slow={props.slowCreate} />;
+  else if (creating) card = <CreatingCard completedSteps={props.completedSteps} scheme={scheme} simulated={props.simulated} slow={props.slowCreate} />;
   else if (createPhase === "error" && props.createError) card = <ErrorCard error={props.createError} />;
   else card = <PreviewCard />;
 
@@ -263,8 +263,9 @@ function PreviewCard() {
   );
 }
 
-function CreatingCard({ completedSteps, scheme, slow }: { completedSteps: readonly CreateStep[]; scheme: DemoSignerScheme; slow: boolean }) {
-  const steps = CREATE_STEPS[scheme];
+function CreatingCard({ completedSteps, scheme, simulated, slow }: { completedSteps: readonly CreateStep[]; scheme: DemoSignerScheme; simulated: boolean; slow: boolean }) {
+  // The simulation makes no key, so it mustn't claim an ML-DSA one.
+  const steps = simulated && scheme === "mldsa" ? CREATE_STEPS.mldsa.map((step) => (step.id === "passkey" ? { ...step, label: "Post-quantum key simulated (no key made)" } : step)) : CREATE_STEPS[scheme];
   const firstPending = steps.findIndex((step) => !completedSteps.includes(step.id));
   return (
     <div className={`${styles.card} ${styles.previewCard} ${styles.cardStack}`}>
@@ -302,6 +303,8 @@ function ErrorCard({ error }: { error: DemoError }) {
         ? "Passkeys aren’t available here"
         : error.code === "key_unavailable"
         ? "Your post-quantum key isn’t available"
+        : error.code === "account_exists"
+        ? "You already have a post-quantum account here"
         : "We couldn’t set up your account";
   const message = error.nothingHappened ? error.message.replace(/\s*Nothing was created\.$/, "") : error.message;
   return (
@@ -356,7 +359,7 @@ function AccountCard({
       </div>
       {scheme === "mldsa" ? (
         <p className={styles.pqBadge}>
-          <ShieldIcon size={15} /> Post-quantum signer · ML-DSA-65
+          <ShieldIcon size={15} /> {simulated ? "Post-quantum signer · simulated" : "Post-quantum signer · ML-DSA-65"}
         </p>
       ) : null}
       <div className={styles.addressBox}>

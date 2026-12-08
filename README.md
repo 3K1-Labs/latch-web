@@ -75,8 +75,12 @@ deploys the account through latch-contracts' demo factory with
 `DEMO_MLDSA_VERIFIER_ADDRESS` (default
 `CANULMIBYMDFUYPEIWRTZ3YCH5EAPJ6QL7CXWB4LNCFAGMDK33J7W4J5`). Fees are still
 paid by the classical bundler key. Add the same WAF rate limit to
-`POST /api/demo/pq/account`: it deploys an account paid by the bundler and,
-having no passkey ceremony, is cheaper to call than register.
+`POST /api/demo/pq/account` before deploying to Production: it deploys an
+account paid by the bundler and, having no passkey ceremony, is cheaper to
+call than register. The route also limits itself (3 deploys per client IP and
+20 per server instance every 10 minutes, answering 429 `rate_limited`), but
+that count lives in each instance's memory, so it is a backstop, not a
+replacement for the WAF rule.
 
 Passkeys belong to the host the demo runs on. With the Production-only values
 set, `/demo` redirects to `demo.uselatch.app`, so demo passkeys never share

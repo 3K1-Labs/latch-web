@@ -1,7 +1,7 @@
 import { type DemoAdapter } from "./adapter";
 import { isPasskeyHost, DEMO_API_URL, DEMO_EXPLORER_TX_URL, DEMO_FRIENDBOT_URL, DEMO_RPC_URL } from "./config";
 import { LiveDemoAdapter } from "./live-adapter";
-import { MockDemoAdapter } from "./mock-adapter";
+import { MOCK_PQ_STATE_KEY, MockDemoAdapter } from "./mock-adapter";
 import { PqDemoAdapter } from "./pq-adapter";
 
 export * from "./adapter";
@@ -56,7 +56,7 @@ export function createDemoAdapter(): DemoAdapter {
 
 /** The post-quantum account's adapter (ML-DSA-65 key in this browser); the mock when the mock is on. */
 export function createPqDemoAdapter(): DemoAdapter {
-  if (getDemoAdapterMode() === "mock") return new MockDemoAdapter();
+  if (getDemoAdapterMode() === "mock") return new MockDemoAdapter(undefined, MOCK_PQ_STATE_KEY);
   return new PqDemoAdapter({
     apiUrl: DEMO_API_URL,
     friendbotUrl: DEMO_FRIENDBOT_URL,

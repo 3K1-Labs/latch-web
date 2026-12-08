@@ -17,6 +17,7 @@ import type * as chainModule from "./chain";
 import { ChainReadError, ChainRejectedError, RuleMissingError, type SignerScheme } from "./chain";
 import { DemoConfigError, readDemoServerConfig, requestOrigin, resolveRelyingParty, WALLET_RP_ID, type DemoServerConfig } from "./config";
 import type * as passkeysModule from "./passkeys";
+import { clientAddress, createRateLimiter } from "./rate-limit";
 import { encodeMlDsaSigData, MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_BYTES } from "./soroban-tx";
 import type { DemoPasskeyStore } from "./store";
 import { signToken, TokenError, verifyToken } from "./token";
@@ -27,6 +28,8 @@ export interface DemoHandlerDeps {
   chain: Pick<typeof chainModule, "predictAccountAddress" | "deployAccount" | "isDeployed" | "readAccountState" | "readBalance" | "prepareSend" | "prepareInstallLimit" | "submitSigned">;
   passkeys: Pick<typeof passkeysModule, "registrationOptions" | "verifyRegistration" | "authenticationOptions" | "verifyAuthentication">;
   log?: (message: string, error: unknown) => void;
+  /** Clock for the rate limits (tests). */
+  now?: () => number;
 }
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -35,6 +38,9 @@ const KEY_DATA_HEX = /^04[0-9a-f]{128}[0-9a-f]{2,1024}$/i;
 /** ML-DSA key data: sha256(public key). */
 const MLDSA_KEY_DATA_HEX = /^[0-9a-f]{64}$/i;
 const MAX_AMOUNT_STROOPS = BigInt("1000000000000000");
+const PQ_DEPLOY_WINDOW_MS = 10 * 60 * 1000;
+const PQ_DEPLOYS_PER_CLIENT = 3;
+const PQ_DEPLOYS_PER_INSTANCE = 20;
 
 class HttpError extends Error {
   constructor(
@@ -127,6 +133,10 @@ function mldsaSigData(value: unknown, keyData: string): Uint8Array {
 }
 
 export function createDemoHandlers(deps: DemoHandlerDeps) {
+  // pq/account has no passkey ceremony and the bundler pays every deploy, so it is the cheapest route to spam.
+  // These limits back up the platform rate limit (see README); they are per server instance.
+  const pqPerClient = createRateLimiter({ limit: PQ_DEPLOYS_PER_CLIENT, windowMs: PQ_DEPLOY_WINDOW_MS, now: deps.now });
+  const pqPerInstance = createRateLimiter({ limit: PQ_DEPLOYS_PER_INSTANCE, windowMs: PQ_DEPLOY_WINDOW_MS, now: deps.now });
   const log = deps.log ?? ((message, error) => console.error(`[demo] ${message}`, error));
 
   /** Runs a handler and turns every known failure into its JSON error. */
@@ -225,6 +235,12 @@ export function createDemoHandlers(deps: DemoHandlerDeps) {
       assertSameOrigin(request, requestOrigin(request, config));
       const body = await readJson(request);
       const key = keyDataHex(body.keyDataHex, "mldsa");
+      // Client first, so a refused client doesn't use up the instance's allowance.
+      let limited = pqPerClient.take(clientAddress(request));
+      if (limited.ok) limited = pqPerInstance.take("all");
+      if (!limited.ok) {
+        throw new HttpError(429, "rate_limited", "Too many accounts were created from here. Try again in a few minutes.", { retryAfterSeconds: limited.retryAfterSeconds });
+      }
       let address: string;
       try {
         address = await deps.chain.deployAccount(config, key, "mldsa");

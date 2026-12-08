@@ -85,6 +85,8 @@ export type DemoErrorCode =
   | "passkey_unsupported"
   /** Post-quantum account: this browser can't keep or find its ML-DSA key. */
   | "key_unavailable"
+  /** Post-quantum account: this browser already has one (Check restores it; Start over deletes it). */
+  | "account_exists"
   /** Create: the browser refused a new passkey for this site (InvalidStateError). */
   | "passkey_exists"
   /** Account deployment failed after the passkey existed (orphan passkey). */

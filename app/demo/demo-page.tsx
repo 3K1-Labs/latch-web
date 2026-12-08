@@ -53,6 +53,14 @@ type RestoreStatus = "unchecked" | "checking" | "ok";
  * and focuses its heading. The one addition to latch's flow is the spending
  * limit, approved before the first send.
  */
+
+/** "We couldn't restore", worded for the account's kind (a post-quantum account has no passkey to sign in with). */
+function restoreFailedNotice(scheme: DemoSignerScheme): string {
+  return scheme === "mldsa"
+    ? "We could not restore your post-quantum account. Retry below; your key stays in this browser."
+    : "We could not restore your session. Retry below or sign in with your existing passkey.";
+}
+
 export function DemoPage() {
   // Created once per page view; never replaced, so state (not a ref) is safe to read in render.
   // One per kind of account: a passkey account, or the post-quantum one (an ML-DSA-65 key in this browser).
@@ -157,7 +165,7 @@ export function DemoPage() {
         .catch(() => {
           if (!mountedRef.current) return;
           setRestoreStatus("ok");
-          setNotice("We could not restore your session. Retry below or sign in with your existing passkey.");
+          setNotice(restoreFailedNotice(scheme));
         });
     });
   }, [adapter, clear, hydrated, live, offsite, progress, restoreStatus, scheme]);
@@ -312,15 +320,28 @@ export function DemoPage() {
       const order: DemoSignerScheme[] = scheme === "mldsa" ? ["mldsa", "passkey"] : ["passkey", "mldsa"];
       let found: DemoAccount | null = null;
       let foundScheme: DemoSignerScheme = scheme;
+      let failed = false;
       for (const kind of order) {
-        found = await (kind === "mldsa" ? pqAdapter : passkeyAdapter).restoreSession();
+        // One kind failing (e.g. the network for the passkey account) must not stop the other from being found.
+        try {
+          found = await (kind === "mldsa" ? pqAdapter : passkeyAdapter).restoreSession();
+        } catch {
+          failed = true;
+          continue;
+        }
         if (found) {
           foundScheme = kind;
           break;
         }
       }
       if (!found) {
-        setNotice("No account found in this browser session. Sign in with your passkey, or create an account.");
+        setNotice(
+          failed
+            ? restoreFailedNotice(scheme)
+            : scheme === "mldsa"
+              ? "No account found in this browser. Create an account to start again."
+              : "No account found in this browser session. Sign in with your passkey, or create an account.",
+        );
         return;
       }
       const state = await (foundScheme === "mldsa" ? pqAdapter : passkeyAdapter).getAccountState(found);
@@ -330,14 +351,15 @@ export function DemoPage() {
       if (found.address !== address || foundScheme !== scheme) save(inferStepFromChain(state), found.address, foundScheme);
       announce("Account checked.");
     } catch {
-      setNotice("We could not restore your session. Retry below or sign in with your existing passkey.");
+      setNotice(restoreFailedNotice(scheme));
     } finally {
       setChecking(false);
     }
   }
 
   async function handleReset(focusId = "create-title") {
-    await adapter.reset();
+    // Both kinds: otherwise Check could bring back the other kind's account after "Start over".
+    await Promise.all([passkeyAdapter.reset(), pqAdapter.reset()]);
     clear();
     setChosenScheme("passkey");
     forgetVisit();
