@@ -49,8 +49,11 @@
 .hero { padding: 100px 24px 90px; text-align: center; }
 .hero h1 { display: flex; flex-direction: column; justify-content: space-between; width: min(1128px, 100%); height: 340.75px; margin-inline: auto; font-family: "Origin", var(--font-stack-sans), Arial, sans-serif; font-size: 110.523px; font-weight: 600; line-height: .9; letter-spacing: -.06em; text-transform: uppercase; }
 .heroLine { display: flex; justify-content: center; align-items: center; height: 110px; white-space: nowrap; }
-.heroMascotGroup { position: relative; width: 107.535px; margin-inline: 18px 25px; flex-shrink: 0; }
-.heroMascot { position: relative; width: 100%; }
+/* The artwork fills only the top ~85% of its box, so centring the box leaves the visible mascot high; the offset (a % of the box height, so it scales) centres the mascot on the cap height. */
+.heroMascotGroup { position: relative; width: 107.535px; margin-inline: 18px 25px; flex-shrink: 0; transform: translateY(7.3%); }
+/* Only the character floats (the shadow stays put). Travel is a share of its own height: 4% up, 2% down, which keeps
+   the tuft at least ~8px clear of the line above at every breakpoint (measured: 14px at 1440, 9px at 390). */
+.heroMascot { position: relative; width: 100%; animation: heroMascotFloat 3.4s ease-in-out infinite alternate; }
 .heroMascotShadow { position: absolute; bottom: 8%; left: 6%; width: 85%; }
 .stellarCoin { width: 156.309px; margin-left: 12px; flex-shrink: 0; animation: stellarFloat 3.7s ease-in-out infinite; }
 .primaryButton { display: inline-flex; align-items: center; justify-content: center; min-width: 231px; min-height: 62px; padding: 16px 32px; border-radius: 100px; background: linear-gradient(to top, #000 .343%, #555 100.34%); color: #fff; font-size: 24px; line-height: 24px; font-weight: 400; transition: transform 180ms ease, box-shadow 180ms ease; }
@@ -72,10 +75,7 @@
 .walletShowcase article p { font-size: 12px; line-height: 24px; text-transform: uppercase; letter-spacing: .02em; opacity: .7; }
 .walletShowcase h2 { font-size: 40px; line-height: 48px; letter-spacing: .01em; font-weight: 400; }
 .walletPhone { position: absolute; width: 83.65%; left: 8.18%; top: 239px; }
-.sendRibbon, .sendRibbonLeft { position: absolute; display: flex; align-items: center; gap: 12px; height: 72.64px; padding-inline: 24px; background: var(--green); color: #111; border-radius: 100px; font-size: 25.9px; white-space: nowrap; }
-.sendRibbon { left: 67%; top: 252px; transform: rotate(-10deg); }
-.sendRibbon img { width: 36px; }
-.sendRibbonLeft { left: -170px; top: 389px; transform: rotate(22deg); }
+
 .smartCardIllustration { position: absolute; inset: 0; }
 .smartCardArt { position: absolute; left: 7.2%; top: 322px; width: 75.6%; container-type: inline-size; }
 .smartCardAddressBadge, .smartCardAddressRow { position: absolute; display: flex; align-items: center; justify-content: space-between; font-family: Arial, sans-serif; line-height: 1; white-space: nowrap; }
@@ -87,10 +87,12 @@
 
 .features { padding-top: 237px; scroll-margin-top: 32px; }
 .sectionHeading { font-family: "Origin", var(--font-stack-sans), Arial, sans-serif; font-size: 85.895px; font-weight: 500; line-height: .91; letter-spacing: -.045em; text-align: center; }
-.sectionHeading img { display: inline-block; vertical-align: baseline; }
-.scriptNew { width: 162px; }
-.scriptMore { width: 199px; }
-.scriptAsked { width: 247px; margin-bottom: -6px; }
+/* Script words are images: --w is the width, --k drops the letters' baseline (measured in each PNG) onto the text
+   baseline, and --t trims the image's top so a taller image doesn't push the heading's lines apart. */
+.sectionHeading img, .scriptYou { display: inline-block; width: var(--w); vertical-align: baseline; margin-bottom: calc(var(--w) * var(--k) * -1); margin-top: min(0px, calc(.62em - var(--w) * var(--t))); }
+.scriptNew { --w: 162px; --k: .1149; --t: .4023; }
+.scriptMore { --w: 199px; --k: .0918; --t: .3673; }
+.scriptAsked { --w: 247px; --k: .0766; --t: .3064; }
 .featureGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 164px; }
 .featureArt { width: 100%; aspect-ratio: 389 / 333; background: #fafafa; object-fit: cover; }
 .featureGrid h3 { margin-top: 37px; font-size: 24px; line-height: 1.15; font-weight: 500; letter-spacing: -.02em; }
@@ -111,10 +113,10 @@
 .permissionFields > div { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; font-size: 14px; }
 .permissionFields > div > span:last-child { display: block; padding: 12px 16px; border-radius: 60px; background: #5252528c; font-size: 12px; white-space: nowrap; }
 
-.download { position: relative; padding: 125px 24px; background: var(--green); color: #fff; text-align: center; isolation: isolate; }
+.download { position: relative; padding: 125px 24px; background: var(--green); color: #fff; text-align: center; isolation: isolate; overflow: hidden; }
 .download::before { content: ""; position: absolute; z-index: -1; inset: 0; background-image: url("/landing-assets/download-pattern.svg"); background-size: 282px 150px; transform: rotate(-17.51deg) scale(1.4); opacity: .08; mix-blend-mode: soft-light; }
 .download h2 { font-family: "Origin", var(--font-stack-sans), Arial, sans-serif; font-size: 96px; font-weight: 500; line-height: 1; letter-spacing: -.04em; }
-.scriptYou { display: inline-block; width: 164px; vertical-align: baseline; margin-bottom: -12px; }
+.scriptYou { --w: 164px; --k: .1329; --t: .5759; }
 .download p { margin-top: 24px; font-size: 24.644px; font-weight: 300; line-height: 33.27px; }
 .download .primaryButton { margin-top: 72px; background: #000; }
 
@@ -136,8 +138,14 @@
 .stepCopy p { margin-top: 20px; font-size: 20px; line-height: 27px; font-weight: 300; color: var(--muted); }
 .passkeyPhone { position: absolute; left: 9.57%; top: 16.63%; width: 80.47%; }
 .tokensPhone { position: absolute; left: 9.57%; top: 0; width: 80.47%; container-type: inline-size; color-scheme: light; }
-.tokenRows { position: absolute; inset: 0 3.9% 3%; display: flex; flex-direction: column; gap: 3cqw; padding: 4.3cqw 3.9cqw 7cqw; border-radius: 0 0 14.5cqw 14.5cqw; background: #fafafa; list-style: none; }
-.tokenRow { display: flex; align-items: center; gap: 3.4cqw; min-height: 25.5cqw; padding: 4.5cqw; border-radius: 4cqw; background: #fff; color: #090909; font-family: Arial, sans-serif; font-size: 3.64cqw; line-height: 1.2; }
+/* The token frames float as cutouts in front of the phone and the mascots, a little wider than the screen. */
+.tokenScreen { position: absolute; inset: 0 3.9% 3%; border-radius: 0 0 14.5cqw 14.5cqw; background: #fafafa; }
+.tokenCutouts { z-index: 3; aspect-ratio: 412 / 400; pointer-events: none; }
+.tokenRows { position: absolute; inset: 0 -4.5% 3%; display: flex; flex-direction: column; gap: 3cqw; padding: 4.3cqw 3.9cqw 7cqw; list-style: none; }
+.tokenRow { display: flex; align-items: center; gap: 3.4cqw; min-height: 25.5cqw; padding: 4.5cqw; border-radius: 4cqw; background: #fff; color: #090909; font-family: Arial, sans-serif; font-size: 3.64cqw; line-height: 1.2; box-shadow: 0 3cqw 6cqw -2.5cqw #0000002e, 0 0 0 1px #0000000a; rotate: var(--tilt, 0deg); animation: tokenFloat 4.6s ease-in-out var(--delay, 0s) infinite alternate; }
+.tokenRow:nth-child(1) { --tilt: -1.4deg; --delay: -.4s; }
+.tokenRow:nth-child(2) { --tilt: 1.1deg; --delay: -2.1s; margin-inline: 2.5cqw -2.5cqw; }
+.tokenRow:nth-child(3) { --tilt: -.8deg; --delay: -3.3s; }
 .tokenIcon { display: flex; align-items: center; justify-content: center; width: 9.7cqw; height: 9.7cqw; flex-shrink: 0; overflow: hidden; border-radius: 50%; }
 .tokenIcon img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .tokenIconStellar { padding: 1.4cqw; background: #ffbd00; }
@@ -167,7 +175,6 @@
 .keyCoinPosition { left: 77.225%; top: 8.61%; width: 19.6%; }
 .keyCoinPosition > span { display: block; }
 .coinRotation { transform: rotate(-14.906deg); }
-.keySparkles { top: 15.83%; left: 19.72%; width: 77.18%; }
 
 .capeMascot { position: absolute; inset: 0; }
 .capeMascotLeft { transform: translateX(-103.125%); }
@@ -223,7 +230,6 @@
 
 .shake { display: block; animation: keyShake 3.7s infinite; }
 .coinFloat { animation: coinFloat 3.7s infinite; }
-.sparkleDrop { animation: sparkleDrop 3.7s infinite; }
 .capeBreathe { animation: capeBreathe 3.7s infinite; transform-origin: center; }
 
 @keyframes stellarFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-13.263px); } }
@@ -240,15 +246,6 @@
   0% { transform: translateY(0) rotate(0); animation-timing-function: ease-in-out; }
   32.43% { transform: translateY(-8px) rotate(-1.5deg); animation-timing-function: ease-in-out; }
   64.86%, 100% { transform: translateY(0) rotate(0); }
-}
-@keyframes sparkleDrop {
-  0% { transform: translate(0, -150px) scale(1, 1); animation-timing-function: cubic-bezier(.34, 0, .64, 1); }
-  3.24% { transform: translate(-8.335px, -154.35px) scale(1.06, .94); animation-timing-function: cubic-bezier(.55, 0, 1, 1); }
-  14.05% { transform: translate(-58.347px, 18.252px) scale(1.42, .7); animation-timing-function: cubic-bezier(0, 0, .15, 1); }
-  20% { transform: translate(19.449px, -85.735px) scale(.86, 1.16); animation-timing-function: cubic-bezier(.55, 0, 1, 1); }
-  25.41% { transform: translate(-27.784px, 9.735px) scale(1.2, .84); animation-timing-function: cubic-bezier(0, 0, .15, 1); }
-  29.46% { transform: translate(8.335px, -28.259px) scale(.94, 1.07); animation-timing-function: ease-out; }
-  34.59%, 100% { transform: translate(0, 0) scale(1, 1); }
 }
 @keyframes capeBreathe {
   0% { transform: translate(0, 0) rotate(0) scale(1, 1); animation-timing-function: ease-in-out; }
@@ -274,12 +271,10 @@
   .walletPhone { top: 20vw; }
   .smartCardArt { top: 26.83vw; }
   .smartCardPeople { top: 25.75vw; }
-  .sendRibbon { top: 21vw; }
-  .sendRibbonLeft { top: 32.4vw; }
   .sectionHeading { font-size: clamp(48px, 7.15vw, 85px); }
-  .scriptNew { width: 13.5vw; }
-  .scriptMore { width: 16.58vw; }
-  .scriptAsked { width: 20.58vw; }
+  .scriptNew { --w: 13.5vw; }
+  .scriptMore { --w: 16.58vw; }
+  .scriptAsked { --w: 20.58vw; }
   .features { padding-top: 160px; }
   .featureGrid { margin-top: 110px; }
   .featureGrid h3 { font-size: 21px; }
@@ -295,7 +290,7 @@
   .permissionFields > div > span:last-child { padding: 8px; font-size: 10px; }
   .possibilities { padding-top: 140px; padding-bottom: 140px; }
   .download h2 { font-size: 80px; }
-  .scriptYou { width: 140px; }
+  .scriptYou { --w: 140px; }
   .developersInner { gap: 40px; }
   .developersCopy h2 { font-size: 52px; }
   .developersCopy > p:last-child { font-size: 22px; line-height: 1.4; }
@@ -330,14 +325,11 @@
   .walletPhone { top: 26vw; }
   .smartCardArt { top: 36vw; }
   .smartCardPeople { top: 33vw; }
-  .sendRibbon { top: 30vw; height: 40px; padding-inline: 12px; font-size: 16px; }
-  .sendRibbon img { width: 20px; }
-  .sendRibbonLeft { top: 43vw; height: 40px; font-size: 16px; left: -135px; }
   .features { padding-top: 100px; }
   .sectionHeading { font-size: clamp(35px, 6.8vw, 52px); line-height: .98; letter-spacing: -.04em; }
-  .scriptNew { width: 14vw; }
-  .scriptMore { width: 17.3vw; }
-  .scriptAsked { width: 23vw; }
+  .scriptNew { --w: 14vw; }
+  .scriptMore { --w: 17.3vw; }
+  .scriptAsked { --w: 23vw; }
   .featureGrid { margin-top: 64px; gap: 40px 16px; grid-template-columns: 1fr; }
   .featureGrid article { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-items: start; }
   .featureArt { grid-row: span 2; }
@@ -353,7 +345,7 @@
   .permissionCard { max-width: 344px; font-size: 14px; padding: 14px; }
   .download { padding: 80px 20px; }
   .download h2 { font-size: clamp(38px, 7.5vw, 58px); line-height: 1.08; }
-  .scriptYou { width: 13.3vw; margin-bottom: -6px; }
+  .scriptYou { --w: 13.3vw; }
   .download p { margin-top: 24px; font-size: 18px; line-height: 1.4; }
   .desktopBreak { display: none; }
   .download .primaryButton { margin-top: 40px; }
@@ -404,8 +396,6 @@
   .smartCardIllustration { position: relative; inset: auto; flex: 1; min-height: 220px; margin-top: 36px; }
   .smartCardArt { top: 0; }
   .smartCardPeople { top: -20px; }
-  .sendRibbon { top: 175px; }
-  .sendRibbonLeft { top: 270px; }
   .featureGrid article { column-gap: 18px; }
   .featureGrid h3 { margin-top: 0; font-size: 18px; }
   .featureGrid p { font-size: 15px; }
@@ -432,3 +422,5 @@
 @media (max-width: 420px) {
   .hero > .secondaryButton { margin: 16px 0 0; }
 }
+@keyframes heroMascotFloat { from { transform: translateY(2%); } to { transform: translateY(-4%); } }
+@keyframes tokenFloat { from { translate: 0 -.9cqw; } to { translate: 0 .9cqw; } }

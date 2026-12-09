@@ -3,7 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Artwork, CapeMascot, DeveloperMascot, KeyMascot, SmartAccountArtwork, TokensPhone } from "./landing-artwork";
+import { Artwork, CapeMascot, DeveloperMascot, KeyMascot, TokensPhone } from "./landing-artwork";
+import { ApprovalArt, PasskeyHomeArt, SecretWordsArt, SmartAccountIllustration, WalletPhone } from "./landing-interactive";
 import styles from "./landing-page.module.css";
 
 type Theme = "light" | "dark";
@@ -257,25 +258,20 @@ export function LandingPage() {
         <section aria-label="Meet your Latch wallet" className={`${styles.sectionWidth} ${styles.walletShowcase}`}>
           <article className={styles.walletCard}>
             <div className={styles.walletCardCopy}><p>Your wallet</p><h2>Send, add, swap and receive funds</h2></div>
-            <span aria-hidden="true" className={styles.sendRibbon}><Artwork name="send.svg" />Send Token</span>
-            <Artwork alt="Latch wallet showing your balance and options to fund, send, receive, and swap tokens" className={styles.walletPhone} name="phone.png" />
-            <span aria-hidden="true" className={styles.sendRibbonLeft}>Send Token</span>
+            <WalletPhone className={styles.walletPhone} />
           </article>
           <article className={styles.smartWalletCard}>
             <div className={styles.smartCardCopy}><p>Smart wallet</p><h2>Manage signers &amp; access with programmable control built into your wallet.</h2></div>
-            <div className={styles.smartCardIllustration}>
-              <SmartAccountArtwork />
-              <Artwork className={styles.smartCardPeople} name="wallet-people.png" />
-            </div>
+            <SmartAccountIllustration className={styles.smartCardIllustration} />
           </article>
         </section>
 
         <section aria-labelledby="features-heading" className={`${styles.sectionWidth} ${styles.features}`} id="features">
           <h2 className={styles.sectionHeading} id="features-heading">A familiar way into<br />something <Artwork alt="new." className={styles.scriptNew} name="script-new.png" /></h2>
           <div className={styles.featureGrid}>
-            <article><Artwork className={styles.featureArt} name="feature-wallet.png" /><h3>Skip the secret words.</h3><p>With passkey onboarding, there’s no new wallet seed phrase to write down, memorize, or store.</p></article>
-            <article><Artwork className={styles.featureArt} name="feature-passkey.png" /><h3>Make yourself at home.</h3><p>Use your fingerprint, face recognition, or device PIN to access your passkey.</p></article>
-            <article><Artwork alt="A Latch transaction review with a passkey approval prompt" className={styles.featureArt} name="feature-approval.svg" /><h3>Approve with a passkey.</h3><p>Your passkey can authorize transactions too. Review what you’re doing, then approve with your device.</p></article>
+            <article><SecretWordsArt /><h3>Skip the secret words.</h3><p>With passkey onboarding, there’s no new wallet seed phrase to write down, memorize, or store.</p></article>
+            <article><PasskeyHomeArt /><h3>Make yourself at home.</h3><p>Use your fingerprint, face recognition, or device PIN to access your passkey.</p></article>
+            <article><ApprovalArt /><h3>Approve with a passkey.</h3><p>Your passkey can authorize transactions too. Review what you’re doing, then approve with your device.</p></article>
           </div>
         </section>
 

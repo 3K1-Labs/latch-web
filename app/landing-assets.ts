@@ -1,5 +1,25 @@
 // Intrinsic dimensions of the artwork exported from the Latch Figma design.
 export const landingAssets = {
+  "approval-review.svg": {
+    "width": 389,
+    "height": 333
+  },
+  "approval-prompt.svg": {
+    "width": 389,
+    "height": 333
+  },
+  "approval-shield.svg": {
+    "width": 389,
+    "height": 333
+  },
+  "approval-fingerprint.svg": {
+    "width": 389,
+    "height": 333
+  },
+  "approval-approve.svg": {
+    "width": 389,
+    "height": 333
+  },
   "feature-approval.svg": {
     "width": 389,
     "height": 333
@@ -151,10 +171,6 @@ export const landingAssets = {
   "key-mouth.svg": {
     "width": 32,
     "height": 24
-  },
-  "key-sparkles.svg": {
-    "width": 278,
-    "height": 61
   },
   "logo.svg": {
     "width": 132,
