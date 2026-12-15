@@ -19,7 +19,11 @@ const REQUIRED = [
     path: 'public/.well-known/apple-app-site-association',
     check: (json) => {
       const apps = json?.webcredentials?.apps ?? [];
-      for (const app of ['P5QF5H77W5.co.getlatch.latchapp', 'P5QF5H77W5.qa.getlatch.app']) {
+      for (const app of [
+        'P5QF5H77W5.co.getlatch.latchapp',
+        'P5QF5H77W5.co.getlatch.latchapp.staging',
+        'P5QF5H77W5.co.getlatch.latchapp.dev',
+      ]) {
         if (!apps.includes(app)) throw new Error(`missing webcredentials app: ${app}`);
       }
     },
